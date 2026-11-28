@@ -145,6 +145,27 @@ router.post('/', authenticate, authorizeAdminOrCao, async (req, res) => {
       if (!b.register_number) {
         await runQuery('UPDATE users SET username = ? WHERE id = ?', [regNo.toLowerCase(), uRes.lastInsertRowid]);
       }
+      // ── Auto-assign department tuition + miscellaneous fees ──────────────
+      const dueDate = `${new Date().getFullYear()}-12-31`;
+      const deptCode = String(dept?.code || '').toLowerCase();
+      const isComputerDept = /cse|cs|it|ece|eee|eie|eis|ecm|mca|bca|cse\./.test(deptCode);
+      const tuitionKey = isComputerDept ? 'computer' : 'core';
+      const tuitionCfg = await queryOne('SELECT * FROM dept_fee_configs WHERE config_key = ? AND is_active = 1', [tuitionKey]);
+      if (tuitionCfg) {
+        await runQuery(
+          "INSERT INTO student_fees (student_id, fee_type, title, total_amount, discount_amount, paid_amount, due_date, status) VALUES (?, ?, ?, ?, 0, 0, ?, 'Pending')",
+          [seq, 'Tuition', tuitionCfg.label, Number(tuitionCfg.amount), dueDate]
+        );
+      }
+      const miscCfg = await queryOne('SELECT * FROM dept_fee_configs WHERE config_key = ? AND is_active = 1', ['misc']);
+      if (miscCfg) {
+        await runQuery(
+          "INSERT INTO student_fees (student_id, fee_type, title, total_amount, discount_amount, paid_amount, due_date, status) VALUES (?, ?, ?, ?, 0, 0, ?, 'Pending')",
+          [seq, 'Miscellaneous', miscCfg.label, Number(miscCfg.amount), dueDate]
+        );
+      }
+      // ─────────────────────────────────────────────────────────────────────
+
       return await queryOne('SELECT * FROM students WHERE id = ?', [seq]);
     });
 

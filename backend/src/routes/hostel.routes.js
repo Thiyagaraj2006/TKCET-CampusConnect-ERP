@@ -197,6 +197,28 @@ router.post('/allocate', authenticate, authorizeStaffOrRoles(['Hostel']), async 
     );
     const nextOcc = room.occupied_beds + 1;
     await runQuery('UPDATE rooms SET occupied_beds = ?, status = ? WHERE id = ?', [nextOcc, nextOcc >= room.capacity ? 'Full' : 'Available', room.id]);
+
+    // ── Auto-assign hostel fee based on student gender ───────────────────
+    const hostelBlock = await queryOne('SELECT hostel_type FROM hostels WHERE id = ?', [room.hostel_id]);
+    const studentRow = await queryOne('SELECT gender FROM students WHERE id = ?', [Number(student_id)]);
+    const isFemale = /female|girl|women/i.test(studentRow?.gender || '') || hostelBlock?.hostel_type === 'Girls';
+    const hostelKey = isFemale ? 'hostel_girls' : 'hostel_boys';
+    const hostelFeeCfg = await queryOne('SELECT * FROM dept_fee_configs WHERE config_key = ? AND is_active = 1', [hostelKey]);
+    if (hostelFeeCfg) {
+      const existingHostelFee = await queryOne(
+        "SELECT id FROM student_fees WHERE student_id = ? AND fee_type = 'Hostel' AND status != 'Paid'",
+        [Number(student_id)]
+      );
+      if (!existingHostelFee) {
+        const dueDate = `${new Date().getFullYear()}-12-31`;
+        await runQuery(
+          "INSERT INTO student_fees (student_id, fee_type, title, total_amount, discount_amount, paid_amount, due_date, status) VALUES (?, 'Hostel', ?, ?, 0, 0, ?, 'Pending')",
+          [Number(student_id), hostelFeeCfg.label, Number(hostelFeeCfg.amount), dueDate]
+        );
+      }
+    }
+    // ────────────────────────────────────────────────────────────────────
+
     return await queryOne('SELECT * FROM hostel_allocations WHERE id = ?', [r.lastInsertRowid]);
   });
   await logAudit(req, 'ALLOCATE_HOSTEL_BED', 'Hostel', alloc.id, `Student ${student_id} -> Room ${room.room_number}`);

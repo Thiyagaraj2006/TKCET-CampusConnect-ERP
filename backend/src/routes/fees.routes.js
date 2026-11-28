@@ -868,4 +868,34 @@ router.delete('/refunds/:id', authenticate, authorizeStaffOrRoles(['Account', 'F
   res.json({ message: 'Refund request removed' });
 });
 
+// ── Department Fee Configuration CRUD ────────────────────────────────────────
+// GET all configs (Finance staff + Admin)
+router.get('/dept-configs', authenticate, authorizeStaffOrRoles(['Account']), async (_req, res) => {
+  const rows = await queryAll('SELECT * FROM dept_fee_configs ORDER BY id ASC');
+  res.json({ data: rows });
+});
+
+// PUT update a config (amount / label / description / is_active)
+router.put('/dept-configs/:key', authenticate, authorizeStaffOrRoles(['Account']), async (req, res) => {
+  const key = req.params.key;
+  const cfg = await queryOne('SELECT * FROM dept_fee_configs WHERE config_key = ?', [key]);
+  if (!cfg) return res.status(404).json({ error: 'Fee config not found' });
+  const b = req.body || {};
+  if (b.amount !== undefined && (isNaN(Number(b.amount)) || Number(b.amount) < 0)) {
+    return res.status(400).json({ error: 'Amount must be a non-negative number' });
+  }
+  await runQuery(
+    "UPDATE dept_fee_configs SET label = ?, amount = ?, description = ?, is_active = ?, updated_at = datetime('now') WHERE config_key = ?",
+    [
+      b.label ?? cfg.label,
+      b.amount !== undefined ? Number(b.amount) : cfg.amount,
+      b.description ?? cfg.description,
+      b.is_active !== undefined ? (b.is_active ? 1 : 0) : cfg.is_active,
+      key,
+    ]
+  );
+  await logAudit(req, 'UPDATE_DEPT_FEE_CONFIG', 'Fees', cfg.id, `${key} → ₹${b.amount ?? cfg.amount}`);
+  res.json({ config: await queryOne('SELECT * FROM dept_fee_configs WHERE config_key = ?', [key]) });
+});
+
 export default router;

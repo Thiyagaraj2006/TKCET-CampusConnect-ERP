@@ -60,6 +60,8 @@ export default function FeesPage() {
   const [revokeReason, setRevokeReason] = useState('');
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [deptConfigs, setDeptConfigs] = useState([]);
+  const [savingConfig, setSavingConfig] = useState(null); // key being saved
 
   const load = async () => {
     setLoading(true);
@@ -95,6 +97,8 @@ export default function FeesPage() {
       if (canManage) {
         const sum = await apiFetch('/fees/summary');
         setSummary(sum);
+        const cfgRes = await apiFetch('/fees/dept-configs').catch(() => ({ data: [] }));
+        setDeptConfigs(cfgRes.data || []);
         if (students.length === 0) {
           const [stuRes, crsRes] = await Promise.all([apiFetch('/students?limit=500'), apiFetch('/academics/courses')]);
           setStudents(stuRes.data || []);
@@ -350,7 +354,7 @@ export default function FeesPage() {
   };
 
   const visibleTabs = canManage
-    ? [['ledger', 'Fee Ledger & Dues'], ['payments', 'Payment History & Receipts'], ['structures', 'Fee Structures'], ['scholarships', 'Scholarships'], ['approvals', 'Concessions & Refunds']]
+    ? [['ledger', 'Fee Ledger & Dues'], ['payments', 'Payment History & Receipts'], ['structures', 'Fee Structures'], ['scholarships', 'Scholarships'], ['approvals', 'Concessions & Refunds'], ['deptconfig', 'Dept Fee Config']]
     : [['ledger', 'Fee Ledger & Dues'], ['payments', 'Payment History & Receipts'], ['structures', 'Fee Structures'], ['scholarships', 'Scholarships']];
 
   return (
@@ -738,6 +742,51 @@ export default function FeesPage() {
         </div>
       )}
 
+      {/* ── Department Fee Configuration Tab ───────────────────────────────── */}
+      {tab === 'deptconfig' && canManage && (
+        <div className="p-5 space-y-5">
+          <div className="flex items-start gap-3 p-4 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-800">
+            <span className="font-bold mt-0.5">ℹ</span>
+            <span>
+              These fee amounts are <strong>automatically applied</strong> when a new student is added or a hostel bed is allocated.
+              Changing an amount here does <strong>not</strong> retroactively update existing student fee ledgers — only new students/allocations are affected.
+            </span>
+          </div>
+          <table className="w-full text-xs text-left border border-slate-200 rounded-xl overflow-hidden">
+            <thead className="bg-slate-50 border-b border-slate-200">
+              <tr>
+                <th className="p-3">Fee Category</th>
+                <th className="p-3">Type</th>
+                <th className="p-3">Description</th>
+                <th className="p-3 w-40">Amount (₹)</th>
+                <th className="p-3 w-24 text-center">Active</th>
+                <th className="p-3 w-24 text-right">Save</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {deptConfigs.length === 0 ? (
+                <tr><td colSpan="6" className="p-4 text-slate-400 text-center">No fee configs loaded. Check backend migration 011.</td></tr>
+              ) : deptConfigs.map((cfg) => (
+                <DeptFeeConfigRow
+                  key={cfg.config_key}
+                  cfg={cfg}
+                  saving={savingConfig === cfg.config_key}
+                  onSave={async (key, patch) => {
+                    setSavingConfig(key);
+                    try {
+                      const res = await apiFetch(`/fees/dept-configs/${key}`, { method: 'PUT', body: patch });
+                      setDeptConfigs((prev) => prev.map((c) => c.config_key === key ? res.config : c));
+                      toast.success(`${patch.label || key} updated`);
+                    } catch (err) { toast.error(err.message); }
+                    finally { setSavingConfig(null); }
+                  }}
+                />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
       <Modal open={!!payModal} onClose={() => setPayModal(null)} title="Record Fee Payment" maxWidth="max-w-md">
         {payModal && (
           <form onSubmit={recordPayment} className="space-y-3 text-xs">
@@ -1018,5 +1067,68 @@ export default function FeesPage() {
         loading={deleting}
       />
     </div>
+  );
+}
+
+function DeptFeeConfigRow({ cfg, saving, onSave }) {
+  const [amount, setAmount] = useState(String(cfg.amount));
+  const [label, setLabel] = useState(cfg.label);
+  const [desc, setDesc] = useState(cfg.description || '');
+  const [active, setActive] = useState(Boolean(cfg.is_active));
+  const dirty = amount !== String(cfg.amount) || label !== cfg.label || desc !== (cfg.description || '') || active !== Boolean(cfg.is_active);
+
+  const feeTypeColor = {
+    Tuition: 'bg-blue-100 text-blue-800',
+    Hostel: 'bg-purple-100 text-purple-800',
+    Miscellaneous: 'bg-amber-100 text-amber-800',
+  }[cfg.fee_type] || 'bg-slate-100 text-slate-700';
+
+  return (
+    <tr className={saving ? 'opacity-60' : ''}>
+      <td className="p-3">
+        <input
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+          className="w-full px-2 py-1 rounded-lg border border-slate-200 text-xs"
+        />
+        <span className="text-slate-400 text-[10px] mt-0.5 block">{cfg.config_key}</span>
+      </td>
+      <td className="p-3">
+        <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${feeTypeColor}`}>{cfg.fee_type}</span>
+      </td>
+      <td className="p-3">
+        <input
+          value={desc}
+          onChange={(e) => setDesc(e.target.value)}
+          className="w-full px-2 py-1 rounded-lg border border-slate-200 text-xs"
+        />
+      </td>
+      <td className="p-3">
+        <input
+          type="number"
+          min="0"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+          className="w-full px-2 py-1 rounded-lg border border-slate-200 text-xs font-mono"
+        />
+      </td>
+      <td className="p-3 text-center">
+        <input
+          type="checkbox"
+          checked={active}
+          onChange={(e) => setActive(e.target.checked)}
+          className="w-4 h-4 accent-[#0F294A]"
+        />
+      </td>
+      <td className="p-3 text-right">
+        <button
+          onClick={() => onSave(cfg.config_key, { label, amount: Number(amount), description: desc, is_active: active ? 1 : 0 })}
+          disabled={saving || !dirty}
+          className="px-3 py-1.5 rounded-lg bg-[#0F294A] text-white text-[11px] font-semibold disabled:opacity-40"
+        >
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+      </td>
+    </tr>
   );
 }
