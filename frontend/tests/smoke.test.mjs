@@ -109,6 +109,60 @@ describe('CampusConnect Frontend Role & Build Smoke Suite', () => {
     assert.equal(hasModuleAccess(regularFaculty, ROUTE_ACCESS_BY_PATH['dean-portal']), false);
     assert.equal(hasModuleAccess(hodFaculty, ROUTE_ACCESS_BY_PATH.procurement), true);
     assert.equal(hasModuleAccess(deanFaculty, ROUTE_ACCESS_BY_PATH['dean-portal']), true);
+
+    // Role-strict main navigation checks (no 403 Settings or irrelevant operational modules)
+    const parent = { role: 'Parent' };
+    assert.equal(hasModuleAccess(parent, ROUTE_ACCESS_BY_PATH.dashboard), true);
+    assert.equal(hasModuleAccess(parent, ROUTE_ACCESS_BY_PATH.events), true);
+    assert.equal(hasModuleAccess(parent, ROUTE_ACCESS_BY_PATH.settings), false);
+    assert.equal(hasModuleAccess(parent, ROUTE_ACCESS_BY_PATH.fees), false);
+
+    assert.equal(hasModuleAccess(student, ROUTE_ACCESS_BY_PATH.settings), false);
+    assert.equal(hasModuleAccess(student, ROUTE_ACCESS_BY_PATH.payroll), false);
+
+    assert.equal(hasModuleAccess(regularFaculty, ROUTE_ACCESS_BY_PATH.library), false);
+    assert.equal(hasModuleAccess(regularFaculty, ROUTE_ACCESS_BY_PATH.transport), false);
+    assert.equal(hasModuleAccess(regularFaculty, ROUTE_ACCESS_BY_PATH.sports), false);
+    assert.equal(hasModuleAccess(regularFaculty, ROUTE_ACCESS_BY_PATH.placements), false);
+    assert.equal(hasModuleAccess(regularFaculty, ROUTE_ACCESS_BY_PATH.certificates), false);
+    assert.equal(hasModuleAccess(regularFaculty, ROUTE_ACCESS_BY_PATH.settings), false);
+    assert.equal(hasModuleAccess(regularFaculty, ROUTE_ACCESS_BY_PATH.assignments), true);
+    assert.equal(hasModuleAccess(hodFaculty, ROUTE_ACCESS_BY_PATH.placements), true);
+    assert.equal(hasModuleAccess(hodFaculty, ROUTE_ACCESS_BY_PATH.library), false);
+
+    // Scoped Deans / Vice Principal do not inherit unrelated regular-Faculty operational modules
+    assert.equal(hasModuleAccess(deanFaculty, ROUTE_ACCESS_BY_PATH.assignments), false);
+    assert.equal(hasModuleAccess(deanFaculty, ROUTE_ACCESS_BY_PATH.library), false);
+    assert.equal(hasModuleAccess(deanFaculty, ROUTE_ACCESS_BY_PATH.reports), true);
+    const deanStudentAffairs = { role: 'Faculty', staff_designation: 'Dean - Student Affairs', dean_scope: 'student_affairs', permissions: ['deans.student_affairs'] };
+    assert.equal(hasModuleAccess(deanStudentAffairs, ROUTE_ACCESS_BY_PATH.hostel), true);
+    assert.equal(hasModuleAccess(deanStudentAffairs, ROUTE_ACCESS_BY_PATH.sports), true);
+    assert.equal(hasModuleAccess(deanStudentAffairs, ROUTE_ACCESS_BY_PATH.exams), false);
+    const vp = { role: 'Faculty', staff_designation: 'Vice Principal', is_vice_principal: true, permissions: ['deans.academics'] };
+    assert.equal(hasModuleAccess(vp, ROUTE_ACCESS_BY_PATH['dean-portal']), true);
+    assert.equal(hasModuleAccess(vp, ROUTE_ACCESS_BY_PATH.courses), true);
+    assert.equal(hasModuleAccess(vp, ROUTE_ACCESS_BY_PATH.assignments), false);
+
+    // Operational designation isolation (Finance Controller vs Exam, IT/Transport vs Settings, PD)
+    const finController = { role: 'Staff', staff_designation: 'Finance Controller' };
+    assert.equal(hasModuleAccess(finController, ROUTE_ACCESS_BY_PATH.fees), true);
+    assert.equal(hasModuleAccess(finController, ROUTE_ACCESS_BY_PATH['audit-logs']), true);
+    assert.equal(hasModuleAccess(finController, ROUTE_ACCESS_BY_PATH.exams), false);
+    assert.equal(hasModuleAccess(finController, ROUTE_ACCESS_BY_PATH.settings), false);
+
+    const itTransport = { role: 'Staff', staff_designation: 'IT Administrator & Transport Officer' };
+    assert.equal(hasModuleAccess(itTransport, ROUTE_ACCESS_BY_PATH.transport), true);
+    assert.equal(hasModuleAccess(itTransport, ROUTE_ACCESS_BY_PATH.procurement), true);
+    assert.equal(hasModuleAccess(itTransport, ROUTE_ACCESS_BY_PATH.settings), false);
+
+    const physicalDirector = { role: 'Faculty', staff_designation: 'Physical Director' };
+    assert.equal(hasModuleAccess(physicalDirector, ROUTE_ACCESS_BY_PATH.settings), false);
+    assert.equal(hasModuleAccess(physicalDirector, ROUTE_ACCESS_BY_PATH.students), false);
+    assert.equal(hasModuleAccess(chairman, ROUTE_ACCESS_BY_PATH.settings), false);
+
+    const cao = { role: 'Staff', staff_designation: 'Chief Administrative Officer', is_institution_leader: true };
+    assert.equal(hasModuleAccess(cao, ROUTE_ACCESS_BY_PATH.settings), true);
+    assert.equal(hasModuleAccess(cao, ROUTE_ACCESS_BY_PATH.assignments), false);
   });
 
   it('verifies production dist bundle integrity when built', (t) => {

@@ -11,8 +11,8 @@ const DESIGNATION_ALIASES = {
   transport: ['transport', 'it administrator'],
   placement: ['placement', 'tpo'],
   hr: ['hr'],
-  exam: ['exam', 'controller'],
-  settings: ['it administrator', 'admin'],
+  exam: ['exam', 'controller of exam'],
+  settings: ['chief administrative'],
   audit: ['finance controller'],
 };
 
@@ -102,18 +102,28 @@ export function isExecutiveLeaderUser(user) {
 
 export function hasModuleAccess(user, item) {
   if (!user || !item) return false;
+  if (user.role === 'Admin') return true;
   if (item.excludePrincipal && isPrincipalUser(user)) return false;
   if (item.excludePhysicalDirector && isPhysicalDirectorUser(user)) return false;
-  if (user.role === 'Admin') return true;
+
+  if (isPhysicalDirectorUser(user)) {
+    return ['/dashboard', '/sports', '/events', '/payroll'].includes(item.to);
+  }
 
   if (user.role === 'Management') {
     if (item.roles && !item.roles.includes('Management')) return false;
     return true;
   }
 
-  // Scoped Deans / Vice Principal follow explicit DB permissions instead of blanket bypasses
-  if ((user.dean_scope || user.is_vice_principal) && Array.isArray(user.permissions) && item.permissionMatch?.length) {
-    if (item.permissionMatch.some((code) => user.permissions.includes(code))) return true;
+  // Scoped Deans / Vice Principal only see modules matching their governance scope instead of all Faculty links
+  if ((user.dean_scope || user.is_vice_principal) && !isPrincipalUser(user)) {
+    if (['/dashboard', '/events', '/payroll', '/reports'].includes(item.to)) return true;
+    if (item.to === '/dean-portal') {
+      if (!item.permissionMatch?.length) return true;
+      return Array.isArray(user.permissions) && item.permissionMatch.some((code) => user.permissions.includes(code));
+    }
+    const effScope = user.dean_scope || 'academics';
+    return Boolean(item.deanScopes?.includes(effScope));
   }
 
   if (item.deanOnlyForFaculty && user.role === 'Faculty' && !user.dean_scope && !user.is_vice_principal && !isPrincipalUser(user)) {
@@ -125,7 +135,6 @@ export function hasModuleAccess(user, item) {
   if (user.is_institution_leader && (!item.roles || item.roles.includes(user.role) || item.roles.includes('Management') || item.allowLeaders)) {
     return true;
   }
-  if (isPhysicalDirectorUser(user) && item.to === '/sports') return true;
   if (item.roles && !item.roles.includes(user.role)) return false;
 
   if (user.role === 'Staff' && item.staffMatch && item.staffMatch.length > 0) {
