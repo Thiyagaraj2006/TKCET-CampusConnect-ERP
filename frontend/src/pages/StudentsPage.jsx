@@ -104,12 +104,17 @@ export default function StudentsPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const payload = {
+      ...form,
+      department_id: form.department_id || departments[0]?.id || '',
+      course_id: form.course_id || courses[0]?.id || '',
+    };
     try {
       if (editingId) {
-        await apiFetch(`/students/${editingId}`, { method: 'PUT', body: form });
+        await apiFetch(`/students/${editingId}`, { method: 'PUT', body: payload });
         toast.success('Student record updated');
       } else {
-        await apiFetch('/students', { method: 'POST', body: form });
+        await apiFetch('/students', { method: 'POST', body: payload });
         toast.success('Student added with auto-generated ID & login');
       }
       setModalOpen(false);

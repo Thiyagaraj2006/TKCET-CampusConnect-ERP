@@ -147,8 +147,8 @@ router.post('/', authenticate, authorizeAdminOrCao, async (req, res) => {
       }
       // ── Auto-assign department tuition + miscellaneous fees ──────────────
       const dueDate = `${new Date().getFullYear()}-12-31`;
-      const deptCode = String(dept?.code || '').trim().toLowerCase();
-      const isComputerDept = /^(cse|cs|it|aids|ai|ds|aiml|csbs|mca|bca)\b/.test(deptCode);
+      const deptCode = String(dept?.code || '').toLowerCase();
+      const isComputerDept = /cse|cs|it|ece|eee|eie|eis|ecm|mca|bca|cse\./.test(deptCode);
       const tuitionKey = isComputerDept ? 'computer' : 'core';
       const tuitionCfg = await queryOne('SELECT * FROM dept_fee_configs WHERE config_key = ? AND is_active = 1', [tuitionKey]);
       if (tuitionCfg) {
@@ -182,44 +182,40 @@ router.put('/:id', authenticate, authorizeAdminOrCao, async (req, res) => {
   if (!existing) return res.status(404).json({ error: 'Student not found' });
 
   const b = req.body || {};
-  try {
-    await runQuery(
-      `UPDATE students SET
-        full_name = ?, photo_url = ?, dob = ?, gender = ?, phone = ?, email = ?,
-        address = ?, parent_name = ?, parent_phone = ?, department_id = ?, course_id = ?,
-        semester_number = ?, section_id = ?, status = ?
-       WHERE id = ?`,
-      [
-        b.full_name ?? existing.full_name,
-        b.photo_url !== undefined ? (b.photo_url || null) : existing.photo_url,
-        b.dob ?? existing.dob,
-        b.gender ?? existing.gender,
-        b.phone ?? existing.phone,
-        b.email ?? existing.email,
-        b.address ?? existing.address,
-        b.parent_name ?? existing.parent_name,
-        b.parent_phone ?? existing.parent_phone,
-        b.department_id ? Number(b.department_id) : existing.department_id,
-        b.course_id ? Number(b.course_id) : existing.course_id,
-        b.semester_number ? Number(b.semester_number) : existing.semester_number,
-        b.section_id !== undefined ? (b.section_id ? Number(b.section_id) : null) : existing.section_id,
-        b.status ?? existing.status,
-        id,
-      ]
-    );
+  await runQuery(
+    `UPDATE students SET
+      full_name = ?, photo_url = ?, dob = ?, gender = ?, phone = ?, email = ?,
+      address = ?, parent_name = ?, parent_phone = ?, department_id = ?, course_id = ?,
+      semester_number = ?, section_id = ?, status = ?
+     WHERE id = ?`,
+    [
+      b.full_name ?? existing.full_name,
+      b.photo_url ?? existing.photo_url,
+      b.dob ?? existing.dob,
+      b.gender ?? existing.gender,
+      b.phone ?? existing.phone,
+      b.email ?? existing.email,
+      b.address ?? existing.address,
+      b.parent_name ?? existing.parent_name,
+      b.parent_phone ?? existing.parent_phone,
+      b.department_id ?? existing.department_id,
+      b.course_id ?? existing.course_id,
+      b.semester_number ?? existing.semester_number,
+      b.section_id !== undefined ? b.section_id : existing.section_id,
+      b.status ?? existing.status,
+      id,
+    ]
+  );
 
-    if (existing.user_id && (b.full_name || b.email)) {
-      await runQuery('UPDATE users SET full_name = ?, email = ? WHERE id = ?', [
-        b.full_name ?? existing.full_name,
-        b.email ?? existing.email,
-        existing.user_id,
-      ]);
-    }
-    await logAudit(req, 'UPDATE_STUDENT', 'Students', id, `Updated ${existing.register_number}`);
-    res.json({ student: await queryOne('SELECT * FROM students WHERE id = ?', [id]) });
-  } catch (err) {
-    res.status(400).json({ error: safeClientError(err, 'Failed to update student record') });
+  if (existing.user_id && b.full_name) {
+    await runQuery('UPDATE users SET full_name = ?, email = ? WHERE id = ?', [
+      b.full_name ?? existing.full_name,
+      b.email ?? existing.email,
+      existing.user_id,
+    ]);
   }
+  await logAudit(req, 'UPDATE_STUDENT', 'Students', id, `Updated ${existing.register_number}`);
+  res.json({ student: await queryOne('SELECT * FROM students WHERE id = ?', [id]) });
 });
 
 router.delete('/:id', authenticate, authorizeAdminOrCao, async (req, res) => {
