@@ -33,7 +33,7 @@ export const NAV_ITEMS = [
   { to: '/certificates', path: 'certificates', label: 'Certificates & Docs', icon: FileBadge, roles: ['Admin', 'Staff', 'Student'], staffMatch: ['Exam', 'Admission'], excludePhysicalDirector: true, allowLeaders: true, section: 'Documents & Admin' },
   { to: '/reports', path: 'reports', label: 'Reports & Analytics', icon: BarChart3, roles: ['Admin', 'Management', 'Faculty', 'Staff'], staffMatch: ['Account', 'Finance Controller', 'Treasurer', 'HR', 'Exam', 'Admission', 'Placement', 'Library', 'Hostel'], deanScopes: ['academics', 'research', 'student_affairs'], excludePhysicalDirector: true, allowLeaders: true, section: 'Documents & Admin' },
   { to: '/audit-logs', path: 'audit-logs', label: 'Audit Logs', icon: ShieldAlert, roles: ['Admin', 'Management', 'Staff'], staffMatch: ['Audit', 'Finance Controller'] },
-  { to: '/settings', path: 'settings', label: 'Settings & RBAC', icon: Settings, roles: ['Admin', 'Staff'], staffMatch: ['Settings'], excludePhysicalDirector: true, section: 'Documents & Admin' },
+  { to: '/settings', path: 'settings', label: 'Settings & RBAC', icon: Settings,  roles: ['Admin', 'Management', 'Faculty', 'Staff', 'Student', 'Parent'], staffMatch: ['Settings'], excludePhysicalDirector: true, section: 'Documents & Admin' },
 ];
 
 export const ROUTE_ACCESS_BY_PATH = Object.fromEntries(NAV_ITEMS.map((item) => [item.path, item]));
