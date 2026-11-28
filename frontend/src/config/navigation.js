@@ -11,7 +11,7 @@ import {
  */
 export const NAV_ITEMS = [
   { to: '/dashboard', path: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, roles: ['Admin', 'Management', 'Faculty', 'Staff', 'Student', 'Parent'] },
-  { to: '/dean-portal', path: 'dean-portal', label: 'Dean Governance', icon: FlaskConical, roles: ['Admin', 'Management', 'Faculty', 'Student'], deanOnlyForFaculty: true, permissionMatch: ['deans.academics', 'deans.research', 'deans.student_affairs', 'deans.view', 'research.view', 'grievances.view'], section: 'Executive Governance' },
+  { to: '/dean-portal', path: 'dean-portal', label: 'Dean Governance', icon: FlaskConical, roles: ['Admin', 'Management', 'Faculty'], deanOnlyForFaculty: true, permissionMatch: ['deans.academics', 'deans.research', 'deans.student_affairs', 'deans.view', 'research.view', 'grievances.view'], section: 'Executive Governance' },
   { to: '/students', path: 'students', label: 'Students', icon: Users, roles: ['Admin', 'Management', 'Faculty', 'Staff'], staffMatch: ['Admission', 'Exam', 'Placement', 'Welfare', 'Account'], deanScopes: ['academics', 'student_affairs'], excludePhysicalDirector: true, allowLeaders: true, section: 'Academic Core' },
   { to: '/admissions', path: 'admissions', label: 'Admissions', icon: UserPlus, roles: ['Admin', 'Staff'], staffMatch: ['Admission'], allowLeaders: true, section: 'Academic Core' },
   { to: '/staff', path: 'staff', label: 'Staff & Recruitment', icon: Briefcase, roles: ['Admin', 'Management', 'Faculty', 'Staff'], staffMatch: ['HR'], deanScopes: ['academics'], excludePhysicalDirector: true, allowLeaders: true, section: 'Academic Core' },

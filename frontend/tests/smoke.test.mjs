@@ -81,6 +81,7 @@ describe('CampusConnect Frontend Role & Build Smoke Suite', () => {
     assert.equal(hasModuleAccess(student, { to: '/staff', roles: ['Admin', 'Faculty', 'Staff'] }), false);
     assert.equal(hasModuleAccess(student, { to: '/fees', roles: ['Admin', 'Staff', 'Student'] }), true);
     assert.equal(hasModuleAccess(student, ROUTE_ACCESS_BY_PATH.certificates), true);
+    assert.equal(hasModuleAccess(student, ROUTE_ACCESS_BY_PATH['dean-portal']), false);
 
     // Strict RBAC navigation filtering: Chairman sees governance/finance/procurement, not daily Admissions/Courses/Timetable/Exams
     const chairman = { role: 'Management', staff_designation: 'Chairman' };
