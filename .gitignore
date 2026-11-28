@@ -1,0 +1,14 @@
+node_modules/
+dist/
+build/
+.env
+*.sqlite
+*.sqlite-journal
+*.db
+backend/data/*.db
+backend/data/*.sqlite*
+backend/uploads/*
+!backend/uploads/.gitkeep
+!backend/uploads/tkcet-logo.jpg
+.DS_Store
+Thumbs.db

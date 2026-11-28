@@ -1,0 +1,60 @@
+name: CampusConnect CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  backend-test:
+    name: Backend Syntax & Integration Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        run: npm --prefix backend ci
+
+      - name: Lint backend sources
+        run: npm --prefix backend run lint
+
+      - name: Check server entrypoint syntax
+        run: node --check backend/src/server.js
+
+      - name: Run API integration test suite
+        run: npm --prefix backend test
+
+  frontend-build:
+    name: Frontend Lint, Build & Smoke Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm --prefix frontend ci
+
+      - name: Lint frontend sources
+        run: npm --prefix frontend run lint
+
+      - name: Build production Vite bundle
+        run: npm --prefix frontend run build
+
+      - name: Run frontend RBAC & dist smoke tests
+        run: npm --prefix frontend test
