@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CreditCard, Download, Edit2, FileText, Plus, Trash2 } from 'lucide-react';
+import { Ban, CreditCard, Download, Edit2, FileText, Plus, Trash2 } from 'lucide-react';
 import { apiFetch, downloadWithAuth } from '../services/api';
 import { useAuth, useDepartmentScope, useToast } from '../context/hooks';
 import { isFinanceControllerUser, isFinanceUser, isPrincipalUser, isTreasurerUser } from '../utils/roles';
@@ -38,7 +38,8 @@ export default function FeesPage() {
   const [loading, setLoading] = useState(true);
 
   const [payModal, setPayModal] = useState(null);
-  const [payForm, setPayForm] = useState({ amount: '', payment_method: 'Online', remarks: '' });
+  const [payForm, setPayForm] = useState({ student_fee_id: '', amount: '', payment_method: 'Online', transaction_ref: '', remarks: '' });
+  const [editPayModal, setEditPayModal] = useState(null);
   const [structModal, setStructModal] = useState(false);
   const [editingStructId, setEditingStructId] = useState(null);
   const [structForm, setStructForm] = useState({ course_id: '', semester_number: 1, fee_type: 'Exam Fee', amount: 2500, due_date: localDateOffset(30), apply_to_students: true });
@@ -53,7 +54,10 @@ export default function FeesPage() {
   const [refForm, setRefForm] = useState({ payment_id: '', amount: '', reason: '' });
   const [scholModal, setScholModal] = useState(false);
   const [editingScholId, setEditingScholId] = useState(null);
-  const [scholForm, setScholForm] = useState({ student_id: '', name: '', discount_type: 'Fixed', amount_or_percent: '', status: 'Active' });
+  const [scholStudentFees, setScholStudentFees] = useState([]);
+  const [scholForm, setScholForm] = useState({ student_id: '', student_fee_id: '', name: '', discount_type: 'Fixed', amount_or_percent: '', status: 'Pending Approval' });
+  const [revokeModal, setRevokeModal] = useState(null);
+  const [revokeReason, setRevokeReason] = useState('');
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -110,13 +114,44 @@ export default function FeesPage() {
 
   const recordPayment = async (e) => {
     e.preventDefault();
+    const targetFeeId = payModal?.isPicker ? payForm.student_fee_id : payModal?.id;
+    if (!targetFeeId) {
+      toast.error('Please select a student fee ledger entry');
+      return;
+    }
     try {
       const res = await apiFetch('/fees/payments', {
         method: 'POST',
-        body: { student_fee_id: payModal.id, ...payForm },
+        body: {
+          student_fee_id: Number(targetFeeId),
+          amount: payForm.amount,
+          payment_method: payForm.payment_method,
+          transaction_ref: payForm.transaction_ref,
+          remarks: payForm.remarks,
+        },
       });
       toast.success(`Payment recorded! Receipt: ${res.payment.receipt_number}`);
       setPayModal(null);
+      setPayForm({ student_fee_id: '', amount: '', payment_method: 'Online', transaction_ref: '', remarks: '' });
+      load();
+    } catch (err) { toast.error(err.message); }
+  };
+
+  const saveEditedPayment = async (e) => {
+    e.preventDefault();
+    if (!editPayModal) return;
+    try {
+      await apiFetch(`/fees/payments/${editPayModal.id}`, {
+        method: 'PUT',
+        body: {
+          amount: editPayModal.amount,
+          payment_method: editPayModal.payment_method,
+          transaction_ref: editPayModal.transaction_ref,
+          remarks: editPayModal.remarks,
+        },
+      });
+      toast.success(`Payment ${editPayModal.receipt_number} updated`);
+      setEditPayModal(null);
       load();
     } catch (err) { toast.error(err.message); }
   };
@@ -192,6 +227,25 @@ export default function FeesPage() {
     } catch (err) { toast.error(err.message); }
   };
 
+  const onScholarshipStudentChange = async (studentIdVal) => {
+    setScholForm((p) => ({ ...p, student_id: studentIdVal, student_fee_id: '' }));
+    if (!studentIdVal) {
+      setScholStudentFees([]);
+      return;
+    }
+    try {
+      const res = await apiFetch(`/fees/student-fees?student_id=${studentIdVal}&limit=50`);
+      const list = res.data || [];
+      setScholStudentFees(list);
+      const firstOpen = list.find((f) => Number(f.balance) > 0) || list[0];
+      if (firstOpen) {
+        setScholForm((p) => ({ ...p, student_fee_id: String(firstOpen.id) }));
+      }
+    } catch {
+      setScholStudentFees([]);
+    }
+  };
+
   const saveScholarship = async (e) => {
     e.preventDefault();
     if (!editingScholId && !scholForm.student_id) {
@@ -203,12 +257,32 @@ export default function FeesPage() {
         await apiFetch(`/fees/scholarships/${editingScholId}`, { method: 'PUT', body: scholForm });
         toast.success('Scholarship updated');
       } else {
-        await apiFetch('/fees/scholarships', { method: 'POST', body: scholForm });
-        toast.success('Scholarship created');
+        const res = await apiFetch('/fees/scholarships', { method: 'POST', body: scholForm });
+        toast.success(
+          res.scholarship?.concession_id
+            ? 'Scholarship submitted to Fee Concession & Waiver Approvals'
+            : 'Scholarship saved'
+        );
       }
       setEditingScholId(null);
-      setScholForm({ student_id: '', name: '', discount_type: 'Fixed', amount_or_percent: '', status: 'Active' });
+      setScholStudentFees([]);
+      setScholForm({ student_id: '', student_fee_id: '', name: '', discount_type: 'Fixed', amount_or_percent: '', status: 'Pending Approval' });
       setScholModal(false);
+      load();
+    } catch (err) { toast.error(err.message); }
+  };
+
+  const submitRevokeScholarship = async (e) => {
+    e.preventDefault();
+    if (!revokeModal) return;
+    try {
+      await apiFetch(`/fees/scholarships/${revokeModal.id}/revoke`, {
+        method: 'PATCH',
+        body: { reason: revokeReason || 'Revoked by Finance Administration' },
+      });
+      toast.success('Scholarship revoked and student fee balance restored');
+      setRevokeModal(null);
+      setRevokeReason('');
       load();
     } catch (err) { toast.error(err.message); }
   };
@@ -225,6 +299,8 @@ export default function FeesPage() {
         ? `/fees/concessions/${deleteTarget.item.id}`
         : deleteTarget.kind === 'refund'
         ? `/fees/refunds/${deleteTarget.item.id}`
+        : deleteTarget.kind === 'payment'
+        ? `/fees/payments/${deleteTarget.item.id}`
         : `/fees/student-fees/${deleteTarget.item.id}`;
       await apiFetch(url, { method: 'DELETE' });
       toast.success(
@@ -236,6 +312,8 @@ export default function FeesPage() {
           ? 'Concession request deleted'
           : deleteTarget.kind === 'refund'
           ? 'Refund request deleted'
+          : deleteTarget.kind === 'payment'
+          ? 'Payment deleted and fee ledger updated'
           : 'Fee ledger removed'
       );
       setDeleteTarget(null);
@@ -353,7 +431,7 @@ export default function FeesPage() {
                       <td className="p-3"><StatusBadge status={f.status} /></td>
                       <td className="p-3 text-right space-x-1 whitespace-nowrap">
                         {f.balance > 0 && canModifyLedger ? (
-                          <button onClick={() => { setPayModal(f); setPayForm({ amount: f.balance, payment_method: 'Online', remarks: '' }); }} className="px-3 py-1.5 rounded-lg bg-[#0F294A] text-white font-semibold">
+                          <button onClick={() => { setPayModal(f); setPayForm({ student_fee_id: String(f.id), amount: f.balance, payment_method: 'Online', transaction_ref: '', remarks: '' }); }} className="px-3 py-1.5 rounded-lg bg-[#0F294A] text-white font-semibold">
                             Record Payment
                           </button>
                         ) : f.balance > 0 && isStudent ? (
@@ -384,13 +462,31 @@ export default function FeesPage() {
 
           {tab === 'payments' && (
             <>
-              {!isStudent && (
-                <div className="p-4 border-b border-slate-100 flex flex-wrap gap-3">
+              <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+                {!isStudent ? (
                   <input value={paySearch} onChange={(e) => { setPayPage(1); setPaySearch(e.target.value); }} placeholder="Search receipt no, student, or register no..." className="flex-1 min-w-[220px] px-3 py-2 rounded-xl border border-slate-200 text-xs" />
-                </div>
-              )}
+                ) : <span className="text-xs font-semibold text-slate-600">Confirmed Fee Payment Receipts</span>}
+                {canModifyLedger && (
+                  <button
+                    onClick={() => {
+                      const firstOpen = fees.find((f) => Number(f.balance) > 0);
+                      setPayModal({ isPicker: true });
+                      setPayForm({
+                        student_fee_id: firstOpen ? String(firstOpen.id) : '',
+                        amount: firstOpen ? firstOpen.balance : '',
+                        payment_method: 'Online',
+                        transaction_ref: '',
+                        remarks: '',
+                      });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F294A] text-white text-xs font-semibold"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Record Payment
+                  </button>
+                )}
+              </div>
               <table className="w-full text-xs text-left">
-                <thead className="bg-slate-50 border-b border-slate-200"><tr><th className="p-3">Receipt No</th><th className="p-3">Student</th><th className="p-3">Fee Type</th><th className="p-3">Amount</th><th className="p-3">Method</th><th className="p-3">Date</th><th className="p-3 text-right">PDF Receipt</th></tr></thead>
+                <thead className="bg-slate-50 border-b border-slate-200"><tr><th className="p-3">Receipt No</th><th className="p-3">Student</th><th className="p-3">Fee Type</th><th className="p-3">Amount</th><th className="p-3">Method</th><th className="p-3">Date</th><th className="p-3 text-right">Actions & Receipt</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
                   {payments.map((p) => (
                     <tr key={p.id}>
@@ -398,12 +494,34 @@ export default function FeesPage() {
                       <td className="p-3">{p.full_name} ({p.register_number})</td>
                       <td className="p-3">{p.fee_type}</td>
                       <td className="p-3 font-bold text-emerald-700">₹{Number(p.amount).toLocaleString('en-IN')}</td>
-                      <td className="p-3">{p.payment_method}</td>
+                      <td className="p-3">{p.payment_method}{p.transaction_ref ? <div className="text-[10px] text-slate-400">{p.transaction_ref}</div> : null}</td>
                       <td className="p-3">{p.payment_date}</td>
-                      <td className="p-3 text-right">
-                        <button onClick={() => downloadWithAuth(`/fees/payments/${p.id}/receipt`, `${p.receipt_number}.pdf`, { openInNewTab: true }).catch((err) => toast.error(err.message))} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-100 text-sky-800 font-semibold">
-                          <FileText className="w-3.5 h-3.5" /> Download PDF
+                      <td className="p-3 text-right space-x-1 whitespace-nowrap">
+                        <button onClick={() => downloadWithAuth(`/fees/payments/${p.id}/receipt`, `${p.receipt_number}.pdf`, { openInNewTab: true }).catch((err) => toast.error(err.message))} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-100 text-sky-800 font-semibold align-middle">
+                          <FileText className="w-3.5 h-3.5" /> PDF
                         </button>
+                        {canModifyLedger && (
+                          <>
+                            <button
+                              onClick={() => setEditPayModal({
+                                id: p.id,
+                                receipt_number: p.receipt_number,
+                                full_name: p.full_name,
+                                amount: p.amount,
+                                payment_method: p.payment_method || 'Online',
+                                transaction_ref: p.transaction_ref || '',
+                                remarks: p.remarks || '',
+                              })}
+                              title="Edit confirmed payment"
+                              className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-700 inline-flex align-middle"
+                            ><Edit2 className="w-3.5 h-3.5" /></button>
+                            <button
+                              onClick={() => setDeleteTarget({ kind: 'payment', item: p })}
+                              title="Delete payment & reverse ledger"
+                              className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600 inline-flex align-middle"
+                            ><Trash2 className="w-3.5 h-3.5" /></button>
+                          </>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -452,7 +570,8 @@ export default function FeesPage() {
                   <button
                     onClick={() => {
                       setEditingScholId(null);
-                      setScholForm({ student_id: '', name: '', discount_type: 'Fixed', amount_or_percent: '', status: 'Active' });
+                      setScholStudentFees([]);
+                      setScholForm({ student_id: '', student_fee_id: '', name: '', discount_type: 'Fixed', amount_or_percent: '', status: 'Pending Approval' });
                       setScholModal(true);
                     }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0F294A] text-white text-xs font-semibold"
@@ -462,33 +581,53 @@ export default function FeesPage() {
                 </div>
               )}
               <table className="w-full text-xs text-left">
-                <thead className="bg-slate-50 border-b border-slate-200"><tr><th className="p-3">Student</th><th className="p-3">Scholarship</th><th className="p-3">Benefit</th><th className="p-3">Year</th><th className="p-3">Status</th>{canModifyLedger && <th className="p-3 text-right">Actions</th>}</tr></thead>
+                <thead className="bg-slate-50 border-b border-slate-200"><tr><th className="p-3">Student</th><th className="p-3">Scholarship & Fee Link</th><th className="p-3">Benefit</th><th className="p-3">Year</th><th className="p-3">Status</th>{canModifyLedger && <th className="p-3 text-right">Actions</th>}</tr></thead>
                 <tbody className="divide-y divide-slate-100">
                   {scholarships.map((sc) => (
                     <tr key={sc.id}>
                       <td className="p-3 font-semibold">{sc.full_name} ({sc.register_number})</td>
-                      <td className="p-3">{sc.name}</td>
-                      <td className="p-3">{sc.discount_type === 'Fixed' ? `₹${sc.amount_or_percent}` : `${sc.amount_or_percent}%`}</td>
+                      <td className="p-3">
+                        <div className="font-semibold text-slate-900">{sc.name}</div>
+                        {sc.fee_title && (
+                          <div className="text-[11px] text-slate-500">
+                            {sc.fee_title}{sc.waiver_amount ? ` • Waiver ₹${Number(sc.waiver_amount).toLocaleString('en-IN')}` : ''}
+                          </div>
+                        )}
+                        {sc.revoke_reason && <div className="text-[11px] text-rose-600">{sc.status === 'Rejected' ? 'Rejected' : 'Revoked'}: {sc.revoke_reason}</div>}
+                      </td>
+                      <td className="p-3">{sc.discount_type === 'Fixed' ? `₹${Number(sc.amount_or_percent).toLocaleString('en-IN')}` : `${sc.amount_or_percent}%`}</td>
                       <td className="p-3">{sc.academic_year}</td>
                       <td className="p-3"><StatusBadge status={sc.status} /></td>
                       {canModifyLedger && (
                         <td className="p-3 text-right space-x-1 whitespace-nowrap">
-                          <button
-                            onClick={() => {
-                              setEditingScholId(sc.id);
-                              setScholForm({
-                                student_id: sc.student_id || '',
-                                name: sc.name || '',
-                                discount_type: sc.discount_type || 'Fixed',
-                                amount_or_percent: sc.amount_or_percent ?? '',
-                                status: sc.status || 'Active',
-                              });
-                              setScholModal(true);
-                            }}
-                            title="Edit scholarship"
-                            className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-700"
-                          ><Edit2 className="w-3.5 h-3.5" /></button>
-                          <button onClick={() => setDeleteTarget({ kind: 'scholarship', item: sc })} title="Delete scholarship" className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600"><Trash2 className="w-3.5 h-3.5" /></button>
+                          {['Active', 'Pending Approval'].includes(sc.status) && (
+                            <button
+                              onClick={() => { setRevokeModal(sc); setRevokeReason(''); }}
+                              title="Revoke scholarship & restore fee"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 font-semibold align-middle"
+                            ><Ban className="w-3 h-3" /> Revoke</button>
+                          )}
+                          {sc.status !== 'Revoked' && !(sc.status === 'Active' && sc.concession_status === 'Approved') && (
+                            <button
+                              onClick={() => {
+                                setEditingScholId(sc.id);
+                                setScholForm({
+                                  student_id: sc.student_id || '',
+                                  student_fee_id: sc.student_fee_id ? String(sc.student_fee_id) : '',
+                                  name: sc.name || '',
+                                  discount_type: sc.discount_type || 'Fixed',
+                                  amount_or_percent: sc.amount_or_percent ?? '',
+                                  status: sc.status || 'Pending Approval',
+                                });
+                                setScholModal(true);
+                              }}
+                              title="Edit scholarship"
+                              className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-700 inline-flex align-middle"
+                            ><Edit2 className="w-3.5 h-3.5" /></button>
+                          )}
+                          {!(sc.status === 'Active' && sc.concession_status === 'Approved') && (
+                            <button onClick={() => setDeleteTarget({ kind: 'scholarship', item: sc })} title="Delete scholarship" className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600 inline-flex align-middle"><Trash2 className="w-3.5 h-3.5" /></button>
+                          )}
                         </td>
                       )}
                     </tr>
@@ -602,11 +741,60 @@ export default function FeesPage() {
       <Modal open={!!payModal} onClose={() => setPayModal(null)} title="Record Fee Payment" maxWidth="max-w-md">
         {payModal && (
           <form onSubmit={recordPayment} className="space-y-3 text-xs">
-            <div className="p-3 rounded-xl bg-slate-50"><strong>{payModal.full_name}</strong> • Balance Due: <strong>₹{Number(payModal.balance).toLocaleString('en-IN')}</strong></div>
-            <div><label className="font-semibold">Amount (INR) *</label><input type="number" max={payModal.balance} min="1" required value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-            <div><label className="font-semibold">Payment Method</label><select value={payForm.payment_method} onChange={(e) => setPayForm({ ...payForm, payment_method: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300"><option>Online</option><option>UPI</option><option>NetBanking</option><option>Card</option><option>Cash</option></select></div>
+            {payModal.isPicker ? (
+              <div>
+                <label className="font-semibold">Student Fee Ledger *</label>
+                <select
+                  required
+                  value={payForm.student_fee_id}
+                  onChange={(e) => {
+                    const chosen = fees.find((f) => String(f.id) === String(e.target.value));
+                    setPayForm({ ...payForm, student_fee_id: e.target.value, amount: chosen ? chosen.balance : '' });
+                  }}
+                  className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300"
+                >
+                  <option value="">Select Fee Account...</option>
+                  {fees.filter((f) => Number(f.balance) > 0).map((f) => (
+                    <option key={f.id} value={f.id}>{f.register_number} — {f.full_name} ({f.title}: Bal ₹{f.balance})</option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div className="p-3 rounded-xl bg-slate-50"><strong>{payModal.full_name}</strong> • Balance Due: <strong>₹{Number(payModal.balance).toLocaleString('en-IN')}</strong></div>
+            )}
+            <div>
+              <label className="font-semibold">Amount (INR) *</label>
+              <input
+                type="number"
+                max={payModal.isPicker ? (fees.find((f) => String(f.id) === String(payForm.student_fee_id))?.balance || undefined) : payModal.balance}
+                min="1"
+                required
+                value={payForm.amount}
+                onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })}
+                className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div><label className="font-semibold">Payment Method</label><select value={payForm.payment_method} onChange={(e) => setPayForm({ ...payForm, payment_method: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300"><option>Online</option><option>UPI</option><option>NetBanking</option><option>Card</option><option>Cash</option></select></div>
+              <div><label className="font-semibold">Transaction Ref</label><input placeholder="Optional UTR / Ref" value={payForm.transaction_ref} onChange={(e) => setPayForm({ ...payForm, transaction_ref: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+            </div>
             <div><label className="font-semibold">Remarks</label><input value={payForm.remarks} onChange={(e) => setPayForm({ ...payForm, remarks: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
             <button type="submit" className="w-full py-2.5 rounded-xl bg-[#0F294A] text-white font-semibold">Confirm Payment & Generate Receipt</button>
+          </form>
+        )}
+      </Modal>
+
+      <Modal open={!!editPayModal} onClose={() => setEditPayModal(null)} title={editPayModal ? `Edit Confirmed Payment (${editPayModal.receipt_number})` : 'Edit Payment'} maxWidth="max-w-md">
+        {editPayModal && (
+          <form onSubmit={saveEditedPayment} className="space-y-3 text-xs">
+            <div className="p-3 rounded-xl bg-slate-50"><strong>{editPayModal.full_name}</strong> • Receipt: <strong>{editPayModal.receipt_number}</strong></div>
+            <div><label className="font-semibold">Amount (INR) *</label><input type="number" min="1" required value={editPayModal.amount} onChange={(e) => setEditPayModal({ ...editPayModal, amount: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+            <div className="grid grid-cols-2 gap-2">
+              <div><label className="font-semibold">Payment Method</label><select value={editPayModal.payment_method} onChange={(e) => setEditPayModal({ ...editPayModal, payment_method: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300"><option>Online</option><option>UPI</option><option>NetBanking</option><option>Card</option><option>Cash</option></select></div>
+              <div><label className="font-semibold">Transaction Ref</label><input value={editPayModal.transaction_ref} onChange={(e) => setEditPayModal({ ...editPayModal, transaction_ref: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+            </div>
+            <div><label className="font-semibold">Remarks</label><input value={editPayModal.remarks} onChange={(e) => setEditPayModal({ ...editPayModal, remarks: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+            <button type="submit" className="w-full py-2.5 rounded-xl bg-[#0F294A] text-white font-semibold">Save Payment Changes</button>
           </form>
         )}
       </Modal>
@@ -720,17 +908,33 @@ export default function FeesPage() {
       <Modal open={scholModal} onClose={() => { setScholModal(false); setEditingScholId(null); }} title={editingScholId ? 'Edit Scholarship Award' : 'Award Student Scholarship'} maxWidth="max-w-md">
         <form onSubmit={saveScholarship} className="space-y-3 text-xs">
           {!editingScholId && (
-            <div>
-              <label className="font-semibold">Student *</label>
-              <div className="mt-1">
-                <StudentSearchPicker
-                  required
-                  students={students}
-                  value={scholForm.student_id}
-                  onChange={(val) => setScholForm({ ...scholForm, student_id: val })}
-                />
+            <>
+              <div>
+                <label className="font-semibold">Student *</label>
+                <div className="mt-1">
+                  <StudentSearchPicker
+                    required
+                    students={students}
+                    value={scholForm.student_id}
+                    onChange={onScholarshipStudentChange}
+                  />
+                </div>
               </div>
-            </div>
+              {scholStudentFees.length > 0 && (
+                <div>
+                  <label className="font-semibold">Apply Reduction To Fee Account</label>
+                  <select
+                    value={scholForm.student_fee_id}
+                    onChange={(e) => setScholForm({ ...scholForm, student_fee_id: e.target.value })}
+                    className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300"
+                  >
+                    {scholStudentFees.map((f) => (
+                      <option key={f.id} value={f.id}>{f.title} (Total ₹{f.total_amount}, Bal ₹{f.balance})</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </>
           )}
           <div><label className="font-semibold">Scholarship Name *</label><input required placeholder="e.g. TKCET Merit Scholarship" value={scholForm.name} onChange={(e) => setScholForm({ ...scholForm, name: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
           <div className="grid grid-cols-2 gap-2">
@@ -746,15 +950,35 @@ export default function FeesPage() {
               <input type="number" min="1" max={scholForm.discount_type === 'Percentage' ? 100 : undefined} required value={scholForm.amount_or_percent} onChange={(e) => setScholForm({ ...scholForm, amount_or_percent: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300" />
             </div>
           </div>
-          <div>
-            <label className="font-semibold">Status</label>
-            <select value={scholForm.status} onChange={(e) => setScholForm({ ...scholForm, status: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300">
-              <option value="Active">Active</option>
-              <option value="Inactive">Inactive</option>
-            </select>
-          </div>
-          <button type="submit" className="w-full py-2.5 rounded-xl bg-[#0F294A] text-white font-semibold">{editingScholId ? 'Save Scholarship Changes' : 'Save Scholarship'}</button>
+          {editingScholId ? (
+            <div>
+              <label className="font-semibold">Status</label>
+              <select value={scholForm.status} onChange={(e) => setScholForm({ ...scholForm, status: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300">
+                <option value="Pending Approval">Pending Approval</option>
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </div>
+          ) : (
+            <p className="text-[11px] text-slate-500">Submitted automatically to <strong>Fee Concession & Waiver Approvals</strong> and deducted from the student&apos;s main fee upon approval.</p>
+          )}
+          <button type="submit" className="w-full py-2.5 rounded-xl bg-[#0F294A] text-white font-semibold">{editingScholId ? 'Save Scholarship Changes' : 'Submit Scholarship'}</button>
         </form>
+      </Modal>
+
+      <Modal open={!!revokeModal} onClose={() => { setRevokeModal(null); setRevokeReason(''); }} title="Revoke Scholarship Award" maxWidth="max-w-md">
+        {revokeModal && (
+          <form onSubmit={submitRevokeScholarship} className="space-y-3 text-xs">
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900">
+              Revoking <strong>{revokeModal.name}</strong> for <strong>{revokeModal.full_name}</strong> will cancel any pending waiver or reverse an approved fee deduction back onto the student&apos;s fee balance.
+            </div>
+            <div>
+              <label className="font-semibold">Revocation Reason *</label>
+              <textarea required rows="2" placeholder="e.g. Attendance below criteria / Administrative review" value={revokeReason} onChange={(e) => setRevokeReason(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300" />
+            </div>
+            <button type="submit" className="w-full py-2.5 rounded-xl bg-rose-600 text-white font-semibold">Confirm Revoke Scholarship</button>
+          </form>
+        )}
       </Modal>
 
       <ConfirmModal
@@ -770,6 +994,8 @@ export default function FeesPage() {
             ? 'Delete Concession Request'
             : deleteTarget?.kind === 'refund'
             ? 'Delete Refund Request'
+            : deleteTarget?.kind === 'payment'
+            ? 'Delete Confirmed Payment'
             : 'Delete Student Fee Entry'
         }
         message={
@@ -783,8 +1009,10 @@ export default function FeesPage() {
                   ? `${deleteTarget.item.concession_type} request`
                   : deleteTarget.kind === 'refund'
                   ? `refund request (${deleteTarget.item.receipt_number})`
+                  : deleteTarget.kind === 'payment'
+                  ? `payment ${deleteTarget.item.receipt_number} (₹${deleteTarget.item.amount}) and restore student fee balance`
                   : deleteTarget.item.title
-              } record?`
+              }?`
             : ''
         }
         loading={deleting}

@@ -652,5 +652,77 @@ describe('CampusConnect Enterprise Hardening, Governance, Procurement & Recruitm
     const pubOpts = await req('/api/admissions/options');
     assert.equal(pubOpts.status, 200);
     assert.ok(pubOpts.data.college?.college_name && pubOpts.data.academicYear?.label);
+
+    // 15. Scholarship -> Concession Approval -> Main Fee Reduction -> Revoke + Payment CRUD
+    const feeForSchol = (await req('/api/fees/student-fees?limit=50', { token: financeToken })).data.data.find((f) => f.balance >= 5000);
+    assert.ok(feeForSchol, 'Expected a student fee with balance >= 5000');
+    const origDiscount = Number(feeForSchol.discount_amount || 0);
+    const origPaid = Number(feeForSchol.paid_amount || 0);
+
+    const awardRes = await req('/api/fees/scholarships', {
+      method: 'POST',
+      token: financeToken,
+      body: {
+        student_id: feeForSchol.student_id,
+        student_fee_id: feeForSchol.id,
+        name: 'TKCET Excellence Grant',
+        discount_type: 'Fixed',
+        amount_or_percent: 3000,
+      },
+    });
+    assert.equal(awardRes.status, 201);
+    const awardedSchol = awardRes.data.scholarship;
+    assert.equal(awardedSchol.status, 'Pending Approval');
+    assert.ok(awardedSchol.concession_id, 'Scholarship must create linked concession approval record');
+
+    // Shows in Fee Concession & Waiver Approvals -> Treasurer approves -> main fee discount increases by 3000
+    const conAll = await req('/api/fees/concessions', { token: treasurerToken });
+    assert.ok(conAll.data.data.some((c) => c.id === awardedSchol.concession_id && c.status === 'Pending Approval'));
+    assert.equal((await req(`/api/fees/concessions/${awardedSchol.concession_id}`, {
+      method: 'PATCH',
+      token: treasurerToken,
+      body: { status: 'Approved' },
+    })).status, 200);
+
+    const feeAfterApprove = (await req(`/api/fees/student-fees?student_id=${feeForSchol.student_id}&limit=50`, { token: financeToken }))
+      .data.data.find((f) => f.id === feeForSchol.id);
+    assert.equal(Number(feeAfterApprove.discount_amount), origDiscount + 3000);
+
+    // Revoke scholarship -> concession & scholarship marked Revoked -> student fee discount restored
+    const revokeRes = await req(`/api/fees/scholarships/${awardedSchol.id}/revoke`, {
+      method: 'PATCH',
+      token: treasurerToken,
+      body: { reason: 'Document verification failed' },
+    });
+    assert.equal(revokeRes.status, 200);
+    assert.equal(revokeRes.data.scholarship.status, 'Revoked');
+    const feeAfterRevoke = (await req(`/api/fees/student-fees?student_id=${feeForSchol.student_id}&limit=50`, { token: financeToken }))
+      .data.data.find((f) => f.id === feeForSchol.id);
+    assert.equal(Number(feeAfterRevoke.discount_amount), origDiscount);
+
+    // Confirmed Payment CRUD (POST -> PUT -> DELETE reverses paid_amount)
+    const payNew = await req('/api/fees/payments', {
+      method: 'POST',
+      token: financeToken,
+      body: { student_fee_id: feeForSchol.id, amount: 1500, payment_method: 'UPI', remarks: 'Sem installment 1' },
+    });
+    assert.equal(payNew.status, 201);
+    const createdPayId = payNew.data.payment.id;
+
+    const payEdit = await req(`/api/fees/payments/${createdPayId}`, {
+      method: 'PUT',
+      token: financeToken,
+      body: { amount: 2000, payment_method: 'NetBanking', remarks: 'Corrected UTR amount' },
+    });
+    assert.equal(payEdit.status, 200);
+    assert.equal(Number(payEdit.data.payment.amount), 2000);
+    const feeAfterPayEdit = (await req(`/api/fees/student-fees?student_id=${feeForSchol.student_id}&limit=50`, { token: financeToken }))
+      .data.data.find((f) => f.id === feeForSchol.id);
+    assert.equal(Number(feeAfterPayEdit.paid_amount), origPaid + 2000);
+
+    assert.equal((await req(`/api/fees/payments/${createdPayId}`, { method: 'DELETE', token: financeToken })).status, 200);
+    const feeAfterPayDelete = (await req(`/api/fees/student-fees?student_id=${feeForSchol.student_id}&limit=50`, { token: financeToken }))
+      .data.data.find((f) => f.id === feeForSchol.id);
+    assert.equal(Number(feeAfterPayDelete.paid_amount), origPaid);
   });
 });

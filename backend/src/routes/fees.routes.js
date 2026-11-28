@@ -15,6 +15,17 @@ import { generateReceiptPdf } from '../utils/pdfGenerator.js';
 
 const router = createAsyncRouter();
 
+function computeLedgerStatus(fee, nextPaid, nextDiscount) {
+  const netTotal = Math.max(0, Number(fee.total_amount) - Number(nextDiscount));
+  if (Number(nextPaid) >= netTotal) return 'Paid';
+  if (Number(nextPaid) > 0) return 'Partial';
+  return fee.status === 'Overdue' ? 'Overdue' : 'Pending';
+}
+
+function canApproveFeeConcessions(user) {
+  return Boolean(user && (user.role === 'Admin' || isPrincipal(user) || isTreasurer(user) || isFinanceController(user)));
+}
+
 router.get('/summary', authenticate, authorizeStaffOrRoles(['Account']), async (_req, res) => {
   const stats = await queryOne(
     `SELECT COALESCE(SUM(total_amount - discount_amount), 0) AS total_billed,
@@ -270,6 +281,87 @@ router.post('/payments', authenticate, authorizeStaffOrRoles(['Account']), async
   res.status(201).json({ payment });
 });
 
+router.put('/payments/:id', authenticate, authorizeStaffOrRoles(['Account']), async (req, res) => {
+  const existing = await queryOne('SELECT * FROM payments WHERE id = ?', [req.params.id]);
+  if (!existing) return res.status(404).json({ error: 'Payment record not found' });
+
+  const fee = await queryOne('SELECT * FROM student_fees WHERE id = ?', [existing.student_fee_id]);
+  if (!fee) return res.status(404).json({ error: 'Associated student fee ledger record not found' });
+
+  const refunded = (await queryOne(
+    "SELECT COALESCE(SUM(amount), 0) AS amt FROM fee_refunds WHERE payment_id = ? AND status IN ('Approved', 'Processed')",
+    [existing.id]
+  ))?.amt || 0;
+
+  const b = req.body || {};
+  const nextAmount = b.amount !== undefined ? Number(b.amount) : existing.amount;
+  const nextMethod = b.payment_method !== undefined ? String(b.payment_method).trim() : existing.payment_method;
+  const nextRef = b.transaction_ref !== undefined ? String(b.transaction_ref).trim() : existing.transaction_ref;
+  const nextRemarks = b.remarks !== undefined ? String(b.remarks).trim() : existing.remarks;
+
+  if (!Number.isFinite(nextAmount) || nextAmount <= 0) {
+    return res.status(400).json({ error: 'Payment amount must be greater than zero' });
+  }
+  if (nextAmount < refunded) {
+    return res.status(409).json({ error: `Cannot reduce payment below ₹${refunded} already approved/processed for refund` });
+  }
+  const paidWithoutThis = Math.max(0, Number(fee.paid_amount) - Number(existing.amount));
+  const netTotal = Math.max(0, Number(fee.total_amount) - Number(fee.discount_amount));
+  const maxAllowed = Math.max(0, netTotal - paidWithoutThis);
+  if (nextAmount > maxAllowed) {
+    return res.status(400).json({ error: `Updated payment amount cannot exceed remaining payable fee (₹${maxAllowed})` });
+  }
+
+  const nextPaid = paidWithoutThis + nextAmount;
+  const nextStatus = computeLedgerStatus(fee, nextPaid, fee.discount_amount);
+
+  await transaction(async () => {
+    await runQuery(
+      'UPDATE payments SET amount = ?, payment_method = ?, transaction_ref = ?, remarks = ? WHERE id = ?',
+      [nextAmount, nextMethod || 'Online', nextRef || existing.transaction_ref, nextRemarks ?? '', existing.id]
+    );
+    await runQuery('UPDATE student_fees SET paid_amount = ?, status = ? WHERE id = ?', [nextPaid, nextStatus, fee.id]);
+  });
+
+  await logAudit(req, 'UPDATE_PAYMENT', 'Fees', existing.id, `${existing.receipt_number}: ₹${existing.amount} -> ₹${nextAmount}`);
+  const updated = await queryOne(
+    `SELECT p.*, s.register_number, s.full_name, sf.fee_type, sf.title
+     FROM payments p
+     JOIN students s ON s.id = p.student_id
+     JOIN student_fees sf ON sf.id = p.student_fee_id
+     WHERE p.id = ?`,
+    [existing.id]
+  );
+  res.json({ payment: updated });
+});
+
+router.delete('/payments/:id', authenticate, authorizeStaffOrRoles(['Account']), async (req, res) => {
+  const existing = await queryOne('SELECT * FROM payments WHERE id = ?', [req.params.id]);
+  if (!existing) return res.status(404).json({ error: 'Payment record not found' });
+
+  const activeRefund = await queryOne(
+    "SELECT id, status FROM fee_refunds WHERE payment_id = ? AND status IN ('Approved', 'Processed') LIMIT 1",
+    [existing.id]
+  );
+  if (activeRefund) {
+    return res.status(409).json({ error: 'Cannot delete a payment that has an Approved or Processed refund' });
+  }
+
+  await transaction(async () => {
+    const fee = await queryOne('SELECT * FROM student_fees WHERE id = ?', [existing.student_fee_id]);
+    if (fee) {
+      const nextPaid = Math.max(0, Number(fee.paid_amount) - Number(existing.amount));
+      const nextStatus = computeLedgerStatus(fee, nextPaid, fee.discount_amount);
+      await runQuery('UPDATE student_fees SET paid_amount = ?, status = ? WHERE id = ?', [nextPaid, nextStatus, fee.id]);
+    }
+    await runQuery('DELETE FROM fee_refunds WHERE payment_id = ?', [existing.id]);
+    await runQuery('DELETE FROM payments WHERE id = ?', [existing.id]);
+  });
+
+  await logAudit(req, 'DELETE_PAYMENT', 'Fees', existing.id, `Reversed ${existing.receipt_number} (₹${existing.amount})`);
+  res.json({ message: `Payment ${existing.receipt_number} deleted and fee ledger updated` });
+});
+
 router.get('/payments/:id/receipt', authenticate, authorizeStaffOrRoles(['Account'], ['Student']), async (req, res) => {
   const payment = await queryOne('SELECT * FROM payments WHERE id = ?', [req.params.id]);
   if (!payment) return res.status(404).json({ error: 'Receipt not found' });
@@ -289,6 +381,27 @@ router.get('/payments/:id/receipt', authenticate, authorizeStaffOrRoles(['Accoun
   generateReceiptPdf(res, { payment, fee, student, settings });
 });
 
+const SCHOLARSHIP_SELECT = `
+  SELECT sc.*, s.register_number, s.full_name, ay.label AS academic_year,
+         sf.title AS fee_title, sf.total_amount AS fee_total_amount,
+         sf.discount_amount AS fee_discount_amount, sf.paid_amount AS fee_paid_amount,
+         fc.status AS concession_status, fc.amount AS waiver_amount
+  FROM scholarships sc
+  JOIN students s ON s.id = sc.student_id
+  JOIN academic_years ay ON ay.id = sc.academic_year_id
+  LEFT JOIN student_fees sf ON sf.id = sc.student_fee_id
+  LEFT JOIN fee_concessions fc ON fc.id = sc.concession_id
+`;
+
+function computeWaiverRupees(targetFee, discountType, amount) {
+  if (!targetFee) return 0;
+  const maxAllowed = Math.max(0, Number(targetFee.total_amount) - Number(targetFee.discount_amount) - Number(targetFee.paid_amount));
+  const raw = discountType === 'Percentage'
+    ? Math.round(((Number(targetFee.total_amount) * amount) / 100) * 100) / 100
+    : amount;
+  return Math.max(0, Math.min(raw, maxAllowed));
+}
+
 router.get('/scholarships', authenticate, authorizeStaffOrRoles(['Account', 'Finance Controller', 'Treasurer'], ['Student', 'Parent']), async (req, res) => {
   const where = ['1=1'];
   const params = [];
@@ -302,10 +415,7 @@ router.get('/scholarships', authenticate, authorizeStaffOrRoles(['Account', 'Fin
     params.push(...ids);
   }
   const rows = await queryAll(
-    `SELECT sc.*, s.register_number, s.full_name, ay.label AS academic_year
-     FROM scholarships sc
-     JOIN students s ON s.id = sc.student_id
-     JOIN academic_years ay ON ay.id = sc.academic_year_id
+    `${SCHOLARSHIP_SELECT}
      WHERE ${where.join(' AND ')}
      ORDER BY sc.id DESC`,
     params
@@ -316,10 +426,11 @@ router.get('/scholarships', authenticate, authorizeStaffOrRoles(['Account', 'Fin
 router.post('/scholarships', authenticate, authorizeStaffOrRoles(['Account', 'Finance Controller', 'Treasurer']), async (req, res) => {
   const b = req.body || {};
   const studentId = Number(b.student_id);
+  const requestedFeeId = b.student_fee_id ? Number(b.student_fee_id) : null;
   const name = String(b.name || '').trim();
   const discountType = b.discount_type === 'Percentage' ? 'Percentage' : 'Fixed';
   const amount = Number(b.amount_or_percent);
-  const status = ['Active', 'Inactive'].includes(b.status) ? b.status : 'Active';
+  const requestedStatus = ['Pending Approval', 'Active', 'Inactive'].includes(b.status) ? b.status : 'Pending Approval';
 
   if (!studentId || !name || !Number.isFinite(amount) || amount <= 0) {
     return res.status(400).json({ error: 'student_id, scholarship name, and positive benefit amount are required' });
@@ -327,31 +438,89 @@ router.post('/scholarships', authenticate, authorizeStaffOrRoles(['Account', 'Fi
   if (discountType === 'Percentage' && amount > 100) {
     return res.status(400).json({ error: 'Percentage scholarship cannot exceed 100%' });
   }
-  const student = await queryOne('SELECT id, academic_year_id FROM students WHERE id = ?', [studentId]);
+  const student = await queryOne('SELECT id, user_id, academic_year_id FROM students WHERE id = ?', [studentId]);
   if (!student) return res.status(404).json({ error: 'Student not found' });
 
-  const ayId = Number(b.academic_year_id) || student.academic_year_id || (await queryOne('SELECT id FROM academic_years WHERE is_active = 1 LIMIT 1'))?.id || 1;
-  const r = await runQuery(
-    `INSERT INTO scholarships (student_id, name, discount_type, amount_or_percent, academic_year_id, status)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    [studentId, name, discountType, amount, ayId, status]
-  );
-  await logAudit(req, 'CREATE_SCHOLARSHIP', 'Fees', r.lastInsertRowid, `${name} (${discountType} ${amount})`);
+  let targetFee = null;
+  if (requestedFeeId) {
+    targetFee = await queryOne('SELECT * FROM student_fees WHERE id = ? AND student_id = ?', [requestedFeeId, studentId]);
+    if (!targetFee) return res.status(404).json({ error: 'Selected student fee ledger record not found' });
+  } else {
+    targetFee = (await queryOne(
+      'SELECT * FROM student_fees WHERE student_id = ? AND (total_amount - discount_amount - paid_amount) > 0 ORDER BY id DESC LIMIT 1',
+      [studentId]
+    )) || (await queryOne('SELECT * FROM student_fees WHERE student_id = ? ORDER BY id DESC LIMIT 1', [studentId]));
+  }
+
+  const ayId = Number(b.academic_year_id) || student.academic_year_id || (await queryOne('SELECT id FROM academic_years WHERE is_current = 1 LIMIT 1'))?.id || 1;
+  const waiverAmount = computeWaiverRupees(targetFee, discountType, amount);
+  const isDirectApprove = requestedStatus === 'Active' && canApproveFeeConcessions(req.user) && Boolean(targetFee && waiverAmount > 0);
+  const initialScholarshipStatus = requestedStatus === 'Inactive'
+    ? 'Inactive'
+    : (isDirectApprove || !(targetFee && waiverAmount > 0) ? requestedStatus : 'Pending Approval');
+
+  const scholId = await transaction(async () => {
+    const r = await runQuery(
+      `INSERT INTO scholarships (student_id, student_fee_id, name, discount_type, amount_or_percent, academic_year_id, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [studentId, targetFee?.id || null, name, discountType, amount, ayId, initialScholarshipStatus]
+    );
+    const createdId = r.lastInsertRowid;
+
+    if (targetFee && waiverAmount > 0 && requestedStatus !== 'Inactive') {
+      const conStatus = isDirectApprove ? 'Approved' : 'Pending Approval';
+      const benefitLabel = discountType === 'Percentage' ? `${amount}%` : `₹${amount}`;
+      const conRes = await runQuery(
+        `INSERT INTO fee_concessions (student_fee_id, student_id, scholarship_id, concession_type, amount, reason, status, requested_by, approved_by, approved_at)
+         VALUES (?, ?, ?, 'Scholarship Waiver', ?, ?, ?, ?, ?, ${isDirectApprove ? "datetime('now')" : 'NULL'})`,
+        [
+          targetFee.id,
+          studentId,
+          createdId,
+          waiverAmount,
+          `Scholarship: ${name} (${benefitLabel})`,
+          conStatus,
+          req.user.id,
+          isDirectApprove ? req.user.id : null,
+        ]
+      );
+      await runQuery('UPDATE scholarships SET concession_id = ? WHERE id = ?', [conRes.lastInsertRowid, createdId]);
+
+      if (isDirectApprove) {
+        const nextDiscount = Number(targetFee.discount_amount) + waiverAmount;
+        const nextFeeStatus = computeLedgerStatus(targetFee, targetFee.paid_amount, nextDiscount);
+        await runQuery('UPDATE student_fees SET discount_amount = ?, status = ? WHERE id = ?', [nextDiscount, nextFeeStatus, targetFee.id]);
+      }
+    }
+
+    return createdId;
+  });
+
+  await logAudit(req, 'CREATE_SCHOLARSHIP', 'Fees', scholId, `${name} (${discountType} ${amount}, ${initialScholarshipStatus})`);
   res.status(201).json({
-    scholarship: await queryOne(
-      `SELECT sc.*, s.register_number, s.full_name, ay.label AS academic_year
-       FROM scholarships sc
-       JOIN students s ON s.id = sc.student_id
-       JOIN academic_years ay ON ay.id = sc.academic_year_id
-       WHERE sc.id = ?`,
-      [r.lastInsertRowid]
-    ),
+    scholarship: await queryOne(`${SCHOLARSHIP_SELECT} WHERE sc.id = ?`, [scholId]),
   });
 });
 
 router.put('/scholarships/:id', authenticate, authorizeStaffOrRoles(['Account', 'Finance Controller', 'Treasurer']), async (req, res) => {
   const existing = await queryOne('SELECT * FROM scholarships WHERE id = ?', [req.params.id]);
   if (!existing) return res.status(404).json({ error: 'Scholarship record not found' });
+  if (existing.status === 'Revoked') {
+    return res.status(409).json({ error: 'Revoked scholarships cannot be edited' });
+  }
+  const linkedCon = existing.concession_id
+    ? await queryOne('SELECT * FROM fee_concessions WHERE id = ?', [existing.concession_id])
+    : null;
+  if (linkedCon && linkedCon.status === 'Approved' && req.body?.status !== 'Inactive') {
+    const bCheck = req.body || {};
+    if (
+      (bCheck.amount_or_percent !== undefined && Number(bCheck.amount_or_percent) !== Number(existing.amount_or_percent)) ||
+      (bCheck.discount_type !== undefined && bCheck.discount_type !== existing.discount_type)
+    ) {
+      return res.status(409).json({ error: 'Approved scholarship fee deduction cannot be altered directly. Revoke it first.' });
+    }
+  }
+
   const b = req.body || {};
   const name = b.name !== undefined ? String(b.name).trim() : existing.name;
   const discountType = b.discount_type !== undefined
@@ -366,31 +535,97 @@ router.put('/scholarships/:id', authenticate, authorizeStaffOrRoles(['Account', 
   if (discountType === 'Percentage' && amount > 100) {
     return res.status(400).json({ error: 'Percentage scholarship cannot exceed 100%' });
   }
-  if (!['Active', 'Inactive'].includes(status)) {
-    return res.status(400).json({ error: 'Status must be Active or Inactive' });
+  if (!['Pending Approval', 'Active', 'Inactive', 'Rejected'].includes(status)) {
+    return res.status(400).json({ error: 'Status must be Pending Approval, Active, Inactive, or Rejected' });
   }
 
-  await runQuery(
-    'UPDATE scholarships SET name=?, discount_type=?, amount_or_percent=?, status=? WHERE id=?',
-    [name, discountType, amount, status, existing.id]
-  );
+  await transaction(async () => {
+    await runQuery(
+      'UPDATE scholarships SET name=?, discount_type=?, amount_or_percent=?, status=? WHERE id=?',
+      [name, discountType, amount, status, existing.id]
+    );
+    if (linkedCon && linkedCon.status === 'Pending Approval' && existing.student_fee_id) {
+      const targetFee = await queryOne('SELECT * FROM student_fees WHERE id = ?', [existing.student_fee_id]);
+      const nextWaiver = computeWaiverRupees(targetFee, discountType, amount);
+      const benefitLabel = discountType === 'Percentage' ? `${amount}%` : `₹${amount}`;
+      if (nextWaiver > 0) {
+        await runQuery(
+          'UPDATE fee_concessions SET amount = ?, reason = ? WHERE id = ?',
+          [nextWaiver, `Scholarship: ${name} (${benefitLabel})`, linkedCon.id]
+        );
+      }
+    }
+  });
   await logAudit(req, 'UPDATE_SCHOLARSHIP', 'Fees', existing.id, `${name} (${status})`);
   res.json({
-    scholarship: await queryOne(
-      `SELECT sc.*, s.register_number, s.full_name, ay.label AS academic_year
-       FROM scholarships sc
-       JOIN students s ON s.id = sc.student_id
-       JOIN academic_years ay ON ay.id = sc.academic_year_id
-       WHERE sc.id = ?`,
-      [existing.id]
-    ),
+    scholarship: await queryOne(`${SCHOLARSHIP_SELECT} WHERE sc.id = ?`, [existing.id]),
   });
+});
+
+router.patch('/scholarships/:id/revoke', authenticate, authorizeStaffOrRoles(['Account', 'Finance Controller', 'Treasurer']), async (req, res) => {
+  const existing = await queryOne('SELECT * FROM scholarships WHERE id = ?', [req.params.id]);
+  if (!existing) return res.status(404).json({ error: 'Scholarship record not found' });
+  if (existing.status === 'Revoked') {
+    return res.status(409).json({ error: 'Scholarship is already revoked' });
+  }
+  const reason = String(req.body?.reason || req.body?.revoke_reason || 'Revoked by Finance Administration').trim();
+
+  await transaction(async () => {
+    const linkedCon = existing.concession_id
+      ? await queryOne('SELECT * FROM fee_concessions WHERE id = ?', [existing.concession_id])
+      : await queryOne('SELECT * FROM fee_concessions WHERE scholarship_id = ? ORDER BY id DESC LIMIT 1', [existing.id]);
+
+    if (linkedCon) {
+      if (linkedCon.status === 'Approved') {
+        const fee = await queryOne('SELECT * FROM student_fees WHERE id = ?', [linkedCon.student_fee_id]);
+        if (fee) {
+          const nextDiscount = Math.max(0, Number(fee.discount_amount) - Number(linkedCon.amount));
+          const nextStatus = computeLedgerStatus(fee, fee.paid_amount, nextDiscount);
+          await runQuery('UPDATE student_fees SET discount_amount = ?, status = ? WHERE id = ?', [nextDiscount, nextStatus, fee.id]);
+        }
+      }
+      await runQuery(
+        "UPDATE fee_concessions SET status = 'Revoked', rejection_reason = ? WHERE id = ?",
+        [`Revoked: ${reason}`, linkedCon.id]
+      );
+    }
+
+    await runQuery(
+      "UPDATE scholarships SET status = 'Revoked', revoke_reason = ?, revoked_by = ?, revoked_at = datetime('now') WHERE id = ?",
+      [reason, req.user.id, existing.id]
+    );
+  });
+
+  const stu = await queryOne('SELECT user_id FROM students WHERE id = ?', [existing.student_id]);
+  if (stu?.user_id) {
+    await createNotification({
+      userId: stu.user_id,
+      title: 'Scholarship Revoked',
+      message: `${existing.name} has been revoked (${reason}). Your fee ledger has been updated accordingly.`,
+      category: 'Fees',
+      link: '/fees',
+    });
+  }
+  await logAudit(req, 'REVOKE_SCHOLARSHIP', 'Fees', existing.id, `${existing.name}: ${reason}`);
+  res.json({ scholarship: await queryOne(`${SCHOLARSHIP_SELECT} WHERE sc.id = ?`, [existing.id]) });
 });
 
 router.delete('/scholarships/:id', authenticate, authorizeStaffOrRoles(['Account', 'Finance Controller', 'Treasurer']), async (req, res) => {
   const existing = await queryOne('SELECT * FROM scholarships WHERE id = ?', [req.params.id]);
   if (!existing) return res.status(404).json({ error: 'Scholarship record not found' });
-  await runQuery('DELETE FROM scholarships WHERE id = ?', [existing.id]);
+  const linkedCon = existing.concession_id
+    ? await queryOne('SELECT * FROM fee_concessions WHERE id = ?', [existing.concession_id])
+    : null;
+  if (existing.status === 'Active' && linkedCon?.status === 'Approved') {
+    return res.status(409).json({ error: 'Active approved scholarship has reduced student fees. Please Revoke it first before deleting.' });
+  }
+  await transaction(async () => {
+    await runQuery('UPDATE scholarships SET concession_id = NULL WHERE id = ?', [existing.id]);
+    if (linkedCon && linkedCon.status !== 'Approved') {
+      await runQuery('DELETE FROM fee_concessions WHERE id = ?', [linkedCon.id]);
+    }
+    await runQuery('DELETE FROM scholarships WHERE id = ?', [existing.id]);
+  });
   await logAudit(req, 'DELETE_SCHOLARSHIP', 'Fees', existing.id, existing.name);
   res.json({ message: 'Scholarship deleted' });
 });
@@ -399,10 +634,12 @@ router.delete('/scholarships/:id', authenticate, authorizeStaffOrRoles(['Account
 router.get('/concessions', authenticate, authorizeStaffOrRoles(['Account', 'Finance Controller', 'Treasurer']), async (_req, res) => {
   const rows = await queryAll(
     `SELECT fc.*, s.register_number, s.full_name, sf.fee_type, sf.title, sf.total_amount,
+            sc.name AS scholarship_name, sc.status AS scholarship_status,
             ru.full_name AS requested_by_name, au.full_name AS approved_by_name
      FROM fee_concessions fc
      JOIN students s ON s.id = fc.student_id
      JOIN student_fees sf ON sf.id = fc.student_fee_id
+     LEFT JOIN scholarships sc ON sc.id = fc.scholarship_id
      LEFT JOIN users ru ON ru.id = fc.requested_by
      LEFT JOIN users au ON au.id = fc.approved_by
      ORDER BY fc.id DESC`
@@ -429,7 +666,7 @@ router.post('/concessions', authenticate, authorizeStaffOrRoles(['Account', 'Fin
 });
 
 router.patch('/concessions/:id', authenticate, async (req, res) => {
-  const canDecide = req.user.role === 'Admin' || isPrincipal(req.user) || isTreasurer(req.user) || isFinanceController(req.user);
+  const canDecide = canApproveFeeConcessions(req.user);
   if (!canDecide) {
     return res.status(403).json({ error: 'Only Principal, Treasurer, Finance Controller, or Admin can approve fee concessions' });
   }
@@ -458,11 +695,18 @@ router.patch('/concessions/:id', authenticate, async (req, res) => {
     if (status === 'Approved') {
       const fee = await queryOne('SELECT * FROM student_fees WHERE id = ?', [row.student_fee_id]);
       if (fee) {
-        const nextDiscount = fee.discount_amount + row.amount;
-        const netTotal = Math.max(0, fee.total_amount - nextDiscount);
-        const nextStatus = fee.paid_amount >= netTotal ? 'Paid' : fee.paid_amount > 0 ? 'Partial' : fee.status;
+        const nextDiscount = Number(fee.discount_amount) + Number(row.amount);
+        const nextStatus = computeLedgerStatus(fee, fee.paid_amount, nextDiscount);
         await runQuery('UPDATE student_fees SET discount_amount = ?, status = ? WHERE id = ?', [nextDiscount, nextStatus, fee.id]);
       }
+      if (row.scholarship_id) {
+        await runQuery("UPDATE scholarships SET status = 'Active' WHERE id = ?", [row.scholarship_id]);
+      }
+    } else if (row.scholarship_id) {
+      await runQuery(
+        "UPDATE scholarships SET status = 'Rejected', revoke_reason = ? WHERE id = ?",
+        [String(rejection_reason).trim(), row.scholarship_id]
+      );
     }
   });
   await logAudit(req, status === 'Approved' ? 'APPROVE_CONCESSION' : 'REJECT_CONCESSION', 'Fees', row.id, `₹${row.amount}`);
@@ -504,7 +748,15 @@ router.delete('/concessions/:id', authenticate, authorizeStaffOrRoles(['Account'
   if (Number(row.requested_by) !== Number(req.user.id) && req.user.role !== 'Admin') {
     return res.status(403).json({ error: 'Only the requester or Admin can delete this concession request' });
   }
-  await runQuery('DELETE FROM fee_concessions WHERE id = ?', [row.id]);
+  await transaction(async () => {
+    if (row.scholarship_id) {
+      await runQuery(
+        "UPDATE scholarships SET concession_id = NULL, status = CASE WHEN status = 'Pending Approval' THEN 'Inactive' ELSE status END WHERE id = ?",
+        [row.scholarship_id]
+      );
+    }
+    await runQuery('DELETE FROM fee_concessions WHERE id = ?', [row.id]);
+  });
   await logAudit(req, 'DELETE_FEE_CONCESSION', 'Fees', row.id, `₹${row.amount}`);
   res.json({ message: 'Concession request removed' });
 });

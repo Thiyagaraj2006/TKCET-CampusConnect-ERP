@@ -45,7 +45,7 @@ export function StatusBadge({ status }) {
   let cls = 'bg-slate-100 text-slate-700';
   if (['active', 'paid', 'present', 'approved', 'admitted', 'pass', 'issued', 'resolved', 'selected', 'offer accepted', 'evaluated', 'available', 'open'].includes(s)) {
     cls = 'bg-emerald-100 text-emerald-800';
-  } else if (['pending', 'pending hod', 'pending principal', 'partial', 'under review', 'late', 'shortlisted', 'interview', 'in progress', 'submitted', 'applied', 'upcoming'].includes(s)) {
+  } else if (['pending', 'pending approval', 'pending hod', 'pending principal', 'partial', 'under review', 'late', 'shortlisted', 'interview', 'in progress', 'submitted', 'applied', 'upcoming'].includes(s)) {
     cls = 'bg-amber-100 text-amber-800';
   } else if (['absent', 'overdue', 'rejected', 'fail', 'suspended', 'discontinued', 'lost', 'revoked', 'full'].includes(s)) {
     cls = 'bg-rose-100 text-rose-800';
