@@ -266,7 +266,7 @@ function canManageDeptResource(user, targetDepartmentId) {
 
 router.post('/sections', authenticate, authorizeRoles('Admin', 'Faculty'), async (req, res) => {
   const { course_id, semester_number, name, room_number, capacity } = req.body || {};
-  if (!course_id || !semester_number || !name) return res.status(400).json({ error: 'Course, semester and name required' });
+  if (!course_id || !name) return res.status(400).json({ error: 'Course and name required' });
   const course = await queryOne('SELECT department_id FROM courses WHERE id = ?', [Number(course_id)]);
   if (!course) return res.status(404).json({ error: 'Course not found' });
   if (!canManageDeptResource(req.user, course.department_id)) {
@@ -275,7 +275,7 @@ router.post('/sections', authenticate, authorizeRoles('Admin', 'Faculty'), async
   try {
     const r = await runQuery(
       'INSERT INTO sections (course_id, semester_number, name, room_number, capacity) VALUES (?, ?, ?, ?, ?)',
-      [Number(course_id), Number(semester_number), name.toUpperCase(), room_number || '', Number(capacity || 60)]
+      [Number(course_id), Number(semester_number || 1), name.trim(), room_number || '', Number(capacity || 60)]
     );
     res.status(201).json({ section: await queryOne('SELECT * FROM sections WHERE id = ?', [r.lastInsertRowid]) });
   } catch (err) {

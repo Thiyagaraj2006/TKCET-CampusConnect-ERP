@@ -65,7 +65,11 @@ export function createApp() {
   const app = express();
   app.set('trust proxy', 1);
 
-  app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+  app.use(helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    frameguard: { action: 'sameorigin' },
+    xContentTypeOptions: true,
+  }));
   app.use(cors({
     origin(origin, callback) {
       if (!origin || env.corsOrigins.includes(origin) || env.corsOrigins.includes('*')) {

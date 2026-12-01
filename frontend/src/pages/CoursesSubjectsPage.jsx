@@ -36,7 +36,7 @@ export default function CoursesSubjectsPage() {
   const [desigForm, setDesigForm] = useState({ staff_id: '', designation: '', department_id: '' });
   const [secModal, setSecModal] = useState(false);
   const [editingSecId, setEditingSecId] = useState(null);
-  const [secForm, setSecForm] = useState({ course_id: '', semester_number: 3, name: 'B', room_number: 'LH-101', capacity: 60 });
+  const [secForm, setSecForm] = useState({ course_id: '', name: '', room_number: 'LH-101', capacity: 60 });
   const [roomModal, setRoomModal] = useState(false);
   const [editingRoomId, setEditingRoomId] = useState(null);
   const [roomForm, setRoomForm] = useState({ room_number: '', building: 'Block A', room_type: 'Lecture Hall', capacity: 60 });
@@ -358,8 +358,8 @@ export default function CoursesSubjectsPage() {
                             onClick={() => {
                               setEditingSecId(sec.id);
                               setSecForm({
-                                course_id: sec.course_id || '', semester_number: sec.semester_number || 3,
-                                name: sec.name || 'A', room_number: sec.room_number || 'LH-101', capacity: sec.capacity || 60,
+                                course_id: sec.course_id || '',
+                                name: sec.name || '', room_number: sec.room_number || 'LH-101', capacity: sec.capacity || 60,
                               });
                               setSecModal(true);
                             }}
@@ -490,10 +490,7 @@ export default function CoursesSubjectsPage() {
       <Modal open={secModal} onClose={() => { setSecModal(false); setEditingSecId(null); }} title={editingSecId ? 'Edit Class Section' : 'Create Class Section'} maxWidth="max-w-md">
         <form onSubmit={saveSection} className="space-y-3 text-xs">
           <div><label className="font-semibold">Course *</label><select required value={secForm.course_id} onChange={(e) => setSecForm({ ...secForm, course_id: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300">{courses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
-          <div className="grid grid-cols-2 gap-2">
-            <div><label className="font-semibold">Semester</label><input type="number" min="1" max="8" value={secForm.semester_number} onChange={(e) => setSecForm({ ...secForm, semester_number: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-            <div><label className="font-semibold">Section Name *</label><input required value={secForm.name} onChange={(e) => setSecForm({ ...secForm, name: e.target.value })} placeholder="B" className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-          </div>
+          <div><label className="font-semibold">Class / Section Name *</label><input required value={secForm.name} onChange={(e) => setSecForm({ ...secForm, name: e.target.value })} placeholder="CSE-2024-sec A" className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
           <div className="grid grid-cols-2 gap-2">
             <div><label className="font-semibold">Room</label><input value={secForm.room_number} onChange={(e) => setSecForm({ ...secForm, room_number: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
             <div><label className="font-semibold">Capacity</label><input type="number" value={secForm.capacity} onChange={(e) => setSecForm({ ...secForm, capacity: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
