@@ -103,6 +103,9 @@ router.post('/applicants', authenticate, authorizeRoles('Admin', 'Faculty', 'Sta
 });
 
 router.patch('/applicants/:id', authenticate, async (req, res) => {
+  if (!(req.user.role === 'Admin' || isHrManager(req.user) || isPrincipal(req.user) || req.user.role === 'Management')) {
+    return res.status(403).json({ error: 'Only HR Manager, Principal, Management, or Admin can update applicant records' });
+  }
   const app = await queryOne('SELECT * FROM job_applicants WHERE id = ?', [req.params.id]);
   if (!app) return res.status(404).json({ error: 'Applicant not found' });
   const { stage, interview_notes = app.interview_notes, offered_salary = app.offered_salary, rejection_reason = '' } = req.body || {};

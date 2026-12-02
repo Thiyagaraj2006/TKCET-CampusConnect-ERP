@@ -781,12 +781,26 @@ router.post('/refunds', authenticate, authorizeStaffOrRoles(['Account', 'Finance
   if (!Number.isFinite(amt) || amt <= 0 || amt > payment.amount || !String(reason || '').trim()) {
     return res.status(400).json({ error: `Valid refund reason and amount (1 to ${payment.amount}) are required` });
   }
-  const ins = await runQuery(
-    'INSERT INTO fee_refunds (payment_id, student_id, amount, reason, requested_by) VALUES (?, ?, ?, ?, ?)',
-    [payment.id, payment.student_id, amt, String(reason).trim(), req.user.id]
-  );
-  await logAudit(req, 'REQUEST_FEE_REFUND', 'Fees', ins.lastInsertRowid, `${payment.receipt_number}: ₹${amt}`);
-  res.status(201).json({ refund: await queryOne('SELECT * FROM fee_refunds WHERE id = ?', [ins.lastInsertRowid]) });
+  const createdRefund = await transaction(async () => {
+    const lockedPayment = await queryOne(
+      `SELECT * FROM payments WHERE id = ?${isPostgres() ? ' FOR UPDATE' : ''}`,
+      [payment.id]
+    );
+    const existingRefunds = await queryOne(
+      "SELECT COALESCE(SUM(amount), 0) AS total FROM fee_refunds WHERE payment_id = ? AND status != 'Rejected'",
+      [lockedPayment.id]
+    );
+    if (Number(existingRefunds?.total || 0) + amt > Number(lockedPayment.amount)) {
+      throw Object.assign(new Error('Cumulative refund amount exceeds original payment amount'), { status: 400 });
+    }
+    const ins = await runQuery(
+      'INSERT INTO fee_refunds (payment_id, student_id, amount, reason, requested_by) VALUES (?, ?, ?, ?, ?)',
+      [lockedPayment.id, lockedPayment.student_id, amt, String(reason).trim(), req.user.id]
+    );
+    return await queryOne('SELECT * FROM fee_refunds WHERE id = ?', [ins.lastInsertRowid]);
+  });
+  await logAudit(req, 'REQUEST_FEE_REFUND', 'Fees', createdRefund.id, `${payment.receipt_number}: ₹${amt}`);
+  res.status(201).json({ refund: createdRefund });
 });
 
 router.patch('/refunds/:id', authenticate, async (req, res) => {
@@ -806,24 +820,44 @@ router.patch('/refunds/:id', authenticate, async (req, res) => {
   if (status === 'Rejected' && !String(rejection_reason).trim()) {
     return res.status(400).json({ error: 'rejection_reason is required when rejecting a refund' });
   }
+  if (row.status === 'Processed' || row.status === 'Rejected') {
+    return res.status(409).json({ error: `Refund is already ${row.status} and cannot be modified` });
+  }
+  if (status === 'Processed' && row.status !== 'Approved') {
+    return res.status(400).json({ error: 'Refund must be Approved before it can be Processed' });
+  }
 
   await transaction(async () => {
     if (status === 'Processed') {
-      const payment = await queryOne('SELECT * FROM payments WHERE id = ?', [row.payment_id]);
-      const fee = payment ? await queryOne('SELECT * FROM student_fees WHERE id = ?', [payment.student_fee_id]) : null;
+      const payment = await queryOne(
+        `SELECT * FROM payments WHERE id = ?${isPostgres() ? ' FOR UPDATE' : ''}`,
+        [row.payment_id]
+      );
+      if (!payment) throw Object.assign(new Error('Original payment not found'), { status: 404 });
+      const processedSum = await queryOne(
+        "SELECT COALESCE(SUM(amount), 0) AS total FROM fee_refunds WHERE payment_id = ? AND status = 'Processed'",
+        [row.payment_id]
+      );
+      if (Number(processedSum?.total || 0) + Number(row.amount) > Number(payment.amount)) {
+        throw Object.assign(new Error('Cumulative processed refunds exceed original payment amount'), { status: 400 });
+      }
+      const upd = await runQuery(
+        "UPDATE fee_refunds SET status = 'Processed', processed_by = ?, processed_at = datetime('now'), refund_ref = COALESCE(NULLIF(?, ''), 'RF-' || id) WHERE id = ? AND status = 'Approved'",
+        [req.user.id, refund_ref, row.id]
+      );
+      if (!upd.changes) {
+        throw Object.assign(new Error('Refund state changed concurrently; duplicate processing prevented'), { status: 409 });
+      }
+      const fee = await queryOne('SELECT * FROM student_fees WHERE id = ?', [payment.student_fee_id]);
       if (fee) {
         const nextPaid = Math.max(0, fee.paid_amount - row.amount);
         const netTotal = Math.max(0, fee.total_amount - fee.discount_amount);
         const nextStatus = nextPaid >= netTotal ? 'Paid' : nextPaid > 0 ? 'Partial' : 'Pending';
         await runQuery('UPDATE student_fees SET paid_amount = ?, status = ? WHERE id = ?', [nextPaid, nextStatus, fee.id]);
       }
-      await runQuery(
-        "UPDATE fee_refunds SET status = 'Processed', processed_by = ?, processed_at = datetime('now'), refund_ref = COALESCE(NULLIF(?, ''), 'RF-' || id) WHERE id = ?",
-        [req.user.id, refund_ref, row.id]
-      );
     } else {
       await runQuery(
-        "UPDATE fee_refunds SET status = ?, approved_by = ?, approved_at = datetime('now'), rejection_reason = ? WHERE id = ?",
+        "UPDATE fee_refunds SET status = ?, approved_by = ?, approved_at = datetime('now'), rejection_reason = ? WHERE id = ? AND status = 'Pending'",
         [status, req.user.id, status === 'Rejected' ? String(rejection_reason).trim() : null, row.id]
       );
     }

@@ -126,9 +126,12 @@ router.post('/mark', authenticate, authorizeRoles('Admin', 'Faculty'), async (re
   }
 
   const scope = resolveDepartmentScope(req.user);
-  if (!principalUnrestricted && !scope.isGlobal && scope.departmentId && subject_id) {
+  if (!principalUnrestricted && !scope.isGlobal) {
+    if (!subject_id) {
+      return res.status(400).json({ error: 'subject_id is required for department-scoped attendance marking' });
+    }
     const sub = await queryOne('SELECT department_id FROM subjects WHERE id = ?', [Number(subject_id)]);
-    if (sub && sub.department_id !== scope.departmentId) {
+    if (!sub || sub.department_id !== scope.departmentId) {
       return res.status(403).json({ error: 'Access denied: cannot mark attendance for another department' });
     }
   }

@@ -309,7 +309,19 @@ router.delete('/allocations/:id', authenticate, authorizeStaffOrRoles(['Hostel']
 // Complaints CRUD
 router.post('/complaints', authenticate, async (req, res) => {
   const { hostel_id, room_id, category, description } = req.body || {};
-  const studentId = req.user.student_id || Number(req.body.student_id);
+  let studentId = null;
+  if (req.user.role === 'Student') {
+    studentId = req.user.student_id;
+  } else if (req.user.role === 'Parent') {
+    const reqSid = Number(req.body?.student_id);
+    const linked = reqSid ? await queryOne('SELECT 1 AS ok FROM student_guardians WHERE student_id = ? AND guardian_user_id = ? LIMIT 1', [reqSid, req.user.id]) : null;
+    if (!linked) return res.status(403).json({ error: 'Parent can only submit hostel complaints for linked children' });
+    studentId = reqSid;
+  } else if (req.user.role === 'Admin' || req.user.is_institution_leader || (req.user.permissions || []).includes('hostel.manage')) {
+    studentId = Number(req.body?.student_id);
+  } else {
+    return res.status(403).json({ error: 'Only students, linked parents, or hostel staff can submit complaints' });
+  }
   if (!studentId || !hostel_id || !category || !description) {
     return res.status(400).json({ error: 'Hostel, category, and description required' });
   }

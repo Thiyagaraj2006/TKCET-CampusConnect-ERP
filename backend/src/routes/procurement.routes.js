@@ -134,7 +134,11 @@ router.post('/budgets', authenticate, authorizeRoles('Admin', 'Faculty', 'Staff'
   const { department_id, fiscal_year = `${nowYr}-${nowYr + 1}`, category = 'Capex & Lab', allocated_amount } = req.body || {};
   const amt = Number(allocated_amount);
   if (!Number.isFinite(amt) || amt <= 0) return res.status(400).json({ error: 'Positive allocated_amount is required' });
-  const effDept = req.user.is_hod && req.user.department_id ? req.user.department_id : (department_id ? Number(department_id) : null);
+  const scope = resolveDepartmentScope(req.user, department_id);
+  if (!scope.isGlobal && (!scope.departmentId || (department_id !== undefined && department_id !== null && Number(department_id) !== scope.departmentId))) {
+    return res.status(403).json({ error: 'Cannot submit purchase requests for another department' });
+  }
+  const effDept = scope.isGlobal ? (department_id ? Number(department_id) : null) : scope.departmentId;
   const r = await runQuery(
     'INSERT INTO department_budgets (department_id, fiscal_year, category, allocated_amount, proposed_by) VALUES (?, ?, ?, ?, ?)',
     [effDept, fiscal_year, category, amt, req.user.id]
@@ -171,7 +175,11 @@ router.post('/purchase-requests', authenticate, authorizeRoles('Admin', 'Faculty
   if (!String(title || '').trim() || !String(item_details || '').trim() || !String(justification || '').trim() || !Number.isFinite(est) || est <= 0 || qty <= 0) {
     return res.status(400).json({ error: 'Title, item_details, positive quantity, estimated_amount, and justification are required' });
   }
-  const effDept = req.user.is_hod && req.user.department_id ? req.user.department_id : (department_id ? Number(department_id) : null);
+  const scope = resolveDepartmentScope(req.user, department_id);
+  if (!scope.isGlobal && (!scope.departmentId || (department_id !== undefined && department_id !== null && Number(department_id) !== scope.departmentId))) {
+    return res.status(403).json({ error: 'Cannot submit purchase requests for another department' });
+  }
+  const effDept = scope.isGlobal ? (department_id ? Number(department_id) : null) : scope.departmentId;
   const created = await transaction(async () => {
     const tmp = `PR-${Date.now()}`;
     const ins = await runQuery(

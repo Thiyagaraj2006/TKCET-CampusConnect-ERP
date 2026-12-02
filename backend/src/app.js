@@ -107,17 +107,22 @@ export function createApp() {
       return res.status(403).json({ error: 'Assignment files are restricted to Academic users' });
     }
 
-    // Per-owner file access check when Students access private uploaded resumes/assignments
+    // Per-owner file access check when Students access private uploaded resumes/assignments (fail-closed)
     if (user.role === 'Student' && ['resumes', 'assignments'].includes(folder)) {
       const rec = await queryOne('SELECT uploaded_by, student_id FROM file_uploads WHERE stored_path = ?', [`${folder}/${filename}`]);
-      if (rec && Number(rec.uploaded_by) !== Number(user.id) && Number(rec.student_id) !== Number(user.student_id)) {
+      if (!rec || (Number(rec.uploaded_by) !== Number(user.id) && Number(rec.student_id) !== Number(user.student_id))) {
         return res.status(403).json({ error: 'Access denied: cannot download another student’s private upload' });
       }
     }
 
     return safeSendUpload(req, res, { forceAttachment: true });
   });
-  app.get('/uploads/*', authenticate, (req, res) => safeSendUpload(req, res, { forceAttachment: true }));
+  app.get('/uploads/*', authenticate, (req, res) => {
+    if (req.user.role !== 'Admin' && !req.user.is_institution_leader) {
+      return res.status(403).json({ error: 'Access denied to arbitrary upload paths' });
+    }
+    return safeSendUpload(req, res, { forceAttachment: true });
+  });
 
   app.get('/api/health', async (_req, res) => {
     try {

@@ -127,6 +127,9 @@ router.put('/:id', authenticate, authorizeAdminOrCao, async (req, res) => {
   const id = Number(req.params.id);
   const existing = await queryOne('SELECT * FROM staff WHERE id = ?', [id]);
   if (!existing) return res.status(404).json({ error: 'Employee not found' });
+  if (existing.user_id && Number(existing.user_id) === Number(req.user.id)) {
+    return res.status(403).json({ error: 'Self-privilege modification denied: cannot change your own designation' });
+  }
 
   const b = req.body || {};
   await runQuery(
@@ -175,6 +178,9 @@ router.patch('/:id/designation', authenticate, async (req, res) => {
   const id = Number(req.params.id);
   const existing = await queryOne('SELECT * FROM staff WHERE id = ?', [id]);
   if (!existing) return res.status(404).json({ error: 'Employee not found' });
+  if (existing.user_id && Number(existing.user_id) === Number(req.user.id)) {
+    return res.status(403).json({ error: 'Self-privilege modification denied: cannot change your own designation' });
+  }
 
   const { designation, department_id } = req.body || {};
   if (!designation || !String(designation).trim()) {
@@ -208,6 +214,9 @@ router.delete('/:id', authenticate, authorizeAdminOrCao, async (req, res) => {
   const id = Number(req.params.id);
   const existing = await queryOne('SELECT * FROM staff WHERE id = ?', [id]);
   if (!existing) return res.status(404).json({ error: 'Employee not found' });
+  if (existing.user_id && Number(existing.user_id) === Number(req.user.id)) {
+    return res.status(403).json({ error: 'Self-privilege modification denied: cannot change your own designation' });
+  }
   await transaction(async () => {
     await runQuery('DELETE FROM staff WHERE id = ?', [id]);
     if (existing.user_id) await runQuery('DELETE FROM users WHERE id = ?', [existing.user_id]);

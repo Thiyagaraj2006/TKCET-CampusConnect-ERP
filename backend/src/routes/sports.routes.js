@@ -121,6 +121,14 @@ router.post('/teams', authenticate, requireSportsManager, async (req, res) => {
 router.post('/players', authenticate, async (req, res) => {
   const { team_id, position = 'Player', jersey_number = 10 } = req.body || {};
   const isStudentReq = req.user.role === 'Student';
+  if (!isStudentReq) {
+    // Only Sports Manager / Admin / Institution Leader can directly add & approve players
+    const userPerms = new Set(req.user.permissions || []);
+    const canManage = req.user.role === 'Admin' || req.user.is_institution_leader || userPerms.has('sports.manage');
+    if (!canManage) {
+      return res.status(403).json({ error: 'Only Sports Manager or Admin can add athletes directly' });
+    }
+  }
   const student_id = isStudentReq ? req.user.student_id : Number(req.body.student_id);
   if (!team_id || !student_id) return res.status(400).json({ error: 'Team and student required' });
   const initialStatus = isStudentReq ? 'Pending' : 'Approved';

@@ -115,7 +115,7 @@ router.get('/verify/:code', verifyLimiter, async (req, res) => {
   res.json({ valid: cert.status === 'Issued', certificate: cert });
 });
 
-router.post('/', authenticate, authorizeRoles('Admin', 'Staff'), async (req, res) => {
+router.post('/', authenticate, authorizeStaffOrRoles(['Exam', 'Admission']), async (req, res) => {
   const { certificate_type, holder_type = 'Student', student_id, staff_id, exam_id = null, purpose = '' } = req.body || {};
   if (!certificate_type) return res.status(400).json({ error: 'certificate_type is required' });
   if (isCOE(req.user) && certificate_type !== 'Hall Ticket') {
@@ -128,7 +128,7 @@ router.post('/', authenticate, authorizeRoles('Admin', 'Staff'), async (req, res
     const yr = new Date().getFullYear();
     const prefix = certificate_type === 'Hall Ticket' ? `HT-${yr}` : `CERT-${yr}`;
     const tmpSerial = `TMP-${crypto.randomUUID().slice(0, 10)}`;
-    const verify = `TKCET-VER-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const verify = `TKCET-VER-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
 
     const r = await runQuery(
       `INSERT INTO certificates (serial_number, verification_code, certificate_type, holder_type, student_id, staff_id, exam_id, purpose, issued_by, status)
@@ -167,7 +167,7 @@ router.post('/request', authenticate, authorizeRoles('Student', 'Faculty', 'Staf
 
   const created = await transaction(async () => {
     const tmpSerial = `REQ-${crypto.randomUUID().slice(0, 10)}`;
-    const verify = `TKCET-VER-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const verify = `TKCET-VER-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
     const r = await runQuery(
       `INSERT INTO certificates (serial_number, verification_code, certificate_type, holder_type, student_id, staff_id, purpose, status)
        VALUES (?, ?, ?, ?, ?, ?, ?, 'Requested')`,

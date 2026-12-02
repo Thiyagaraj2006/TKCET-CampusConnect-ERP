@@ -108,6 +108,12 @@ router.patch('/:id/workflow', authenticate, authorizeStaffOrRoles(['Admission'])
   if (!adm) return res.status(404).json({ error: 'Admission application not found' });
 
   const { status, certificates_verified, eligibility_verified, fee_paid, review_notes } = req.body || {};
+  if (fee_paid !== undefined && Boolean(fee_paid) !== Boolean(adm.fee_paid)) {
+    const canVerifyFee = req.user.role === 'Admin' || req.user.is_institution_leader || (req.user.permissions || []).includes('fees.manage');
+    if (!canVerifyFee) {
+      return res.status(403).json({ error: 'Financial payment verification is restricted to Accounts/Finance or Admin' });
+    }
+  }
   if (status !== undefined && !ALLOWED_ADMISSION_STATUSES.has(status)) {
     return res.status(400).json({ error: 'Invalid admission workflow status' });
   }
