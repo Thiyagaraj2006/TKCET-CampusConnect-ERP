@@ -151,7 +151,7 @@ export default function App() {
                 <Route path="hostel" element={<RoleRoute routeKey="hostel"><HostelPage /></RoleRoute>} />
                 <Route path="transport" element={<RoleRoute routeKey="transport"><TransportPage /></RoleRoute>} />
                 <Route path="sports" element={<RoleRoute routeKey="sports"><SportsPage /></RoleRoute>} />
-                <Route path="events" element={<EventsPage />} />
+                <Route path="events" element={<RoleRoute routeKey="events"><EventsPage /></RoleRoute>} />
                 <Route path="placements" element={<RoleRoute routeKey="placements"><PlacementsPage /></RoleRoute>} />
                 <Route path="payroll" element={<RoleRoute routeKey="payroll"><PayrollPage /></RoleRoute>} />
                 <Route path="certificates" element={<RoleRoute routeKey="certificates"><CertificatesPage /></RoleRoute>} />

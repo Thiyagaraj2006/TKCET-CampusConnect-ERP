@@ -131,7 +131,7 @@ router.post('/forgot-password', resetLimiter, async (req, res) => {
       [user.id, tokenHash]
     );
     await logAudit({ user, ip: req.ip }, 'PASSWORD_RESET_REQUEST', 'Auth', user.id, `Time-bound reset token issued for ${user.email}`);
-    if (process.env.NODE_ENV !== 'production') {
+    if (process.env.NODE_ENV === 'development' && process.env.ALLOW_DEV_RESET_TOKEN === 'true') {
       devResetToken = rawToken;
     }
   }

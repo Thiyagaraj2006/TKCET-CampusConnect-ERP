@@ -72,7 +72,7 @@ export function createApp() {
   }));
   app.use(cors({
     origin(origin, callback) {
-      if (!origin || env.corsOrigins.includes(origin) || env.corsOrigins.includes('*')) {
+      if (!origin || env.corsOrigins.includes(origin)) {
         return callback(null, true);
       }
       return callback(null, false);

@@ -300,23 +300,22 @@ export async function authenticate(req, res, next) {
  * - Department Faculty/HODs and Students are locked to their assigned department_id (never auto-promoted to global).
  */
 export function resolveDepartmentScope(user, requestedDeptId) {
-  const requested = requestedDeptId ? Number(requestedDeptId) : null;
-  if (!user) return { isGlobal: false, departmentId: null };
+  const hasRequested = requestedDeptId !== undefined && requestedDeptId !== null && requestedDeptId !== '';
+  const parsed = hasRequested ? Number(requestedDeptId) : null;
+  const requested = Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  if (!user) return { isGlobal: false, departmentId: 0 };
 
-  if (user.role === 'Admin' || user.is_institution_leader || user.role === 'Staff' || user.role === 'Management' || user.dean_scope || user.is_vice_principal) {
-    return { isGlobal: true, departmentId: requested || null };
+  if (user.role === 'Admin' || user.is_institution_leader || user.role === 'Management' || user.dean_scope || user.is_vice_principal) {
+    return { isGlobal: true, departmentId: requested };
   }
 
-  // Faculty (including HODs) & Students are strictly scoped and never promoted to global scope
-  if (user.department_id) {
-    return { isGlobal: false, departmentId: user.department_id };
+  // Faculty (including HODs), Department Staff & Students are strictly scoped to their assigned department_id
+  if (Number.isInteger(Number(user.department_id)) && Number(user.department_id) > 0) {
+    return { isGlobal: false, departmentId: Number(user.department_id) };
   }
 
-  if (user.role === 'Student' || user.role === 'Parent') {
-    return { isGlobal: false, departmentId: 0 };
-  }
-
-  return { isGlobal: false, departmentId: requested || null };
+  // Deny by default when no department_id is assigned
+  return { isGlobal: false, departmentId: 0 };
 }
 
 export function isCOE(user) {
@@ -417,7 +416,7 @@ export function authorizeStaffOrRoles(allowedDesignations = [], extraRoles = [],
     if (allowInstitutionLeaders && req.user.is_institution_leader) return next();
     if (extraRoles.includes(req.user.role)) return next();
 
-    // Check live DB-backed permissions mapped from designation profiles first
+    // Enforce live DB-backed permissions mapped from designation profiles (no static fallback bypass)
     const userPerms = new Set(req.user.permissions || []);
     if (allowedDesignations.length > 0 && req.user.designation_key) {
       const hasMappedDbPerm = allowedDesignations.some((d) => {
@@ -427,10 +426,106 @@ export function authorizeStaffOrRoles(allowedDesignations = [], extraRoles = [],
       if (hasMappedDbPerm) return next();
     }
 
-    if (req.user.role === 'Staff' && matchesDesignation(req.user.staff_designation, allowedDesignations)) {
+    return res.status(403).json({ error: 'Insufficient module permissions' });
+  };
+}
+
+export const authenticateToken = authenticate;
+export const requirePermission = authorizePermission;
+export const requireRole = authorizeRoles;
+
+export function requireActiveAccount() {
+  return (req, res, next) => {
+    if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
+    if (req.user.is_active === false || req.user.is_active === 0) {
+      return res.status(403).json({ error: 'Account is inactive' });
+    }
+    return next();
+  };
+}
+
+export function requireInstitutionalAccess() {
+  return (req, res, next) => {
+    if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
+    if (req.user.role === 'Admin' || req.user.is_institution_leader || req.user.role === 'Management' || req.user.is_vice_principal) {
       return next();
     }
-    return res.status(403).json({ error: 'Insufficient module permissions' });
+    return res.status(403).json({ error: 'Institutional access required' });
+  };
+}
+
+export function requireDepartmentScope(getRequestedDeptId = (req) => req.query?.department_id ?? req.body?.department_id ?? req.params?.departmentId) {
+  return (req, res, next) => {
+    if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
+    const rawRequested = getRequestedDeptId(req);
+    const scope = resolveDepartmentScope(req.user, rawRequested);
+    const parsed = rawRequested !== undefined && rawRequested !== null && rawRequested !== '' ? Number(rawRequested) : null;
+    if (!scope.isGlobal && parsed !== null && (!Number.isInteger(parsed) || parsed <= 0 || parsed !== scope.departmentId)) {
+      return res.status(403).json({ error: 'Cross-department access denied' });
+    }
+    req.departmentScope = scope;
+    return next();
+  };
+}
+
+export function requireStudentOwnership(getStudentId = (req) => req.params?.studentId ?? req.params?.id ?? req.query?.student_id ?? req.body?.student_id) {
+  return async (req, res, next) => {
+    if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
+    if (req.user.role === 'Admin' || req.user.is_institution_leader) return next();
+    const studentId = Number(getStudentId(req));
+    if (!Number.isInteger(studentId) || studentId <= 0) {
+      return res.status(400).json({ error: 'Invalid student ID' });
+    }
+    if (req.user.role === 'Student') {
+      const own = await queryOne('SELECT id FROM students WHERE id = ? AND user_id = ?', [studentId, req.user.id]);
+      if (!own) return res.status(403).json({ error: 'Access denied to another student record' });
+      return next();
+    }
+    return res.status(403).json({ error: 'Student ownership verification failed' });
+  };
+}
+
+export function requireParentChildOwnership(getStudentId = (req) => req.params?.studentId ?? req.params?.id ?? req.query?.student_id ?? req.body?.student_id) {
+  return async (req, res, next) => {
+    if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
+    if (req.user.role === 'Admin' || req.user.is_institution_leader) return next();
+    const studentId = Number(getStudentId(req));
+    if (!Number.isInteger(studentId) || studentId <= 0) {
+      return res.status(400).json({ error: 'Invalid student ID' });
+    }
+    if (req.user.role === 'Parent') {
+      const linked = await queryOne(
+        'SELECT 1 AS ok FROM student_guardians WHERE student_id = ? AND guardian_user_id = ? LIMIT 1',
+        [studentId, req.user.id]
+      );
+      if (!linked) return res.status(403).json({ error: 'Access denied: child not linked to parent account' });
+      return next();
+    }
+    return res.status(403).json({ error: 'Parent-child ownership verification failed' });
+  };
+}
+
+export function requireFacultyAssignment(
+  getSubjectId = (req) => req.body?.subject_id ?? req.query?.subject_id ?? req.params?.subjectId,
+  getSectionId = (req) => req.body?.section_id ?? req.query?.section_id ?? req.params?.sectionId
+) {
+  return async (req, res, next) => {
+    if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
+    if (req.user.role === 'Admin' || req.user.is_institution_leader) return next();
+    if (req.user.role !== 'Faculty') return res.status(403).json({ error: 'Faculty access required' });
+    const subjectId = Number(getSubjectId(req));
+    const sectionId = Number(getSectionId(req));
+    if (!Number.isInteger(subjectId) || subjectId <= 0 || !Number.isInteger(sectionId) || sectionId <= 0) {
+      return res.status(400).json({ error: 'Valid subject_id and section_id are required' });
+    }
+    const staffRow = await queryOne('SELECT id FROM staff WHERE user_id = ?', [req.user.id]);
+    if (!staffRow) return res.status(403).json({ error: 'Staff profile not found' });
+    const assigned = await queryOne(
+      'SELECT 1 AS ok FROM subject_allocations WHERE staff_id = ? AND subject_id = ? AND section_id = ? LIMIT 1',
+      [staffRow.id, subjectId, sectionId]
+    );
+    if (!assigned) return res.status(403).json({ error: 'Not assigned to this subject/section' });
+    return next();
   };
 }
 

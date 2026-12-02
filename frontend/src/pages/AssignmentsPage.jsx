@@ -86,10 +86,18 @@ export default function AssignmentsPage() {
   const handleUpload = async (e, target) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const up = await uploadFile('assignments', file);
-    if (target === 'assignment') setForm((p) => ({ ...p, attachment_url: up.url }));
-    else setSubForm((p) => ({ ...p, file_url: up.url }));
-    toast.success('File attached');
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error('File size must be 10 MB or less');
+      return;
+    }
+    try {
+      const up = await uploadFile('assignments', file);
+      if (target === 'assignment') setForm((p) => ({ ...p, attachment_url: up.url }));
+      else setSubForm((p) => ({ ...p, file_url: up.url }));
+      toast.success('File attached');
+    } catch (err) {
+      toast.error(err.message || 'File upload failed');
+    }
   };
 
   const handleSubmitWork = async (e) => {
@@ -239,7 +247,7 @@ export default function AssignmentsPage() {
             <div><label className="font-semibold">Max Marks</label><input type="number" value={form.max_marks} onChange={(e) => setForm({ ...form, max_marks: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
           </div>
           <div><label className="font-semibold">Instructions *</label><textarea required rows="3" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-          <label className="flex items-center gap-2 px-3 py-2 rounded-xl border border-dashed border-slate-300 cursor-pointer"><Upload className="w-4 h-4 text-blue-700" /><span>{form.attachment_url ? 'Attachment ready' : 'Attach Reference File (optional)'}</span><input type="file" onChange={(e) => handleUpload(e, 'assignment')} className="hidden" /></label>
+          <label className="flex items-center gap-2 px-3 py-2 rounded-xl border border-dashed border-slate-300 cursor-pointer"><Upload className="w-4 h-4 text-blue-700" /><span>{form.attachment_url ? 'Attachment ready' : 'Attach Reference File (optional)'}</span><input type="file" accept=".pdf,.doc,.docx,.zip" onChange={(e) => handleUpload(e, 'assignment')} className="hidden" /></label>
           <div className="flex justify-end"><button type="submit" className="px-4 py-2 rounded-xl bg-[#0F294A] text-white font-semibold">{editingId ? 'Save Changes' : 'Publish Assignment'}</button></div>
         </form>
       </Modal>
@@ -256,7 +264,7 @@ export default function AssignmentsPage() {
       <Modal open={!!submitModal} onClose={() => setSubmitModal(null)} title={`Submit: ${submitModal?.title || ''}`} maxWidth="max-w-lg">
         <form onSubmit={handleSubmitWork} className="space-y-3 text-xs">
           <div><label className="font-semibold">Submission Notes / Solution Summary</label><textarea rows="4" value={subForm.submission_text} onChange={(e) => setSubForm({ ...subForm, submission_text: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-          <label className="flex items-center gap-2 px-3 py-2 rounded-xl border border-dashed border-slate-300 cursor-pointer"><Upload className="w-4 h-4 text-blue-700" /><span>{subForm.file_url ? 'File Attached' : 'Upload Assignment File (PDF/DOC/ZIP)'}</span><input type="file" onChange={(e) => handleUpload(e, 'submission')} className="hidden" /></label>
+          <label className="flex items-center gap-2 px-3 py-2 rounded-xl border border-dashed border-slate-300 cursor-pointer"><Upload className="w-4 h-4 text-blue-700" /><span>{subForm.file_url ? 'File Attached' : 'Upload Assignment File (PDF/DOC/ZIP)'}</span><input type="file" accept=".pdf,.doc,.docx,.zip" onChange={(e) => handleUpload(e, 'submission')} className="hidden" /></label>
           <button type="submit" className="w-full py-2 rounded-xl bg-[#0F294A] text-white font-semibold">Submit Assignment</button>
         </form>
       </Modal>

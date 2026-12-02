@@ -5,9 +5,15 @@ import { env } from '../config/env.js';
 import { execSql, isPostgres, queryAll, queryOne, runQuery, transaction } from './connection.js';
 import { runMigrations } from './migrate.js';
 
-const PASSWORD_DEFAULT = 'Campus@123';
+const PASSWORD_DEFAULT = process.env.SEED_ADMIN_PASSWORD || (env.nodeEnv === 'production' ? '' : 'Campus@123');
 
 export async function seedDatabase({ force = false } = {}) {
+  if (env.nodeEnv === 'production' && process.env.SEED_ON_BOOT === 'true') {
+    throw new Error('FATAL: SEED_ON_BOOT=true is blocked in production.');
+  }
+  if (!PASSWORD_DEFAULT) {
+    throw new Error('FATAL: SEED_ADMIN_PASSWORD is required when seeding in production.');
+  }
   await runMigrations();
 
   const existing = await queryOne('SELECT COUNT(*) AS cnt FROM users');
