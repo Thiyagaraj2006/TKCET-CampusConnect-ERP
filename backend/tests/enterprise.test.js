@@ -8,7 +8,8 @@ import { DatabaseSync } from 'node:sqlite';
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ccms-ent-test-'));
 const tempDbPath = path.join(tempDir, 'enterprise.sqlite');
-process.env.NODE_ENV = 'test';
+process.env.NODE_ENV = 'development';
+process.env.ALLOW_DEV_RESET_TOKEN = 'true';
 process.env.DB_CLIENT = 'sqlite';
 process.env.SQLITE_PATH = tempDbPath;
 

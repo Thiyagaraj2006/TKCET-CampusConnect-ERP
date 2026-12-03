@@ -1,6 +1,6 @@
 import { createAsyncRouter } from '../utils/asyncRouter.js';
 import crypto from 'crypto';
-import { queryAll, queryOne, runQuery, transaction } from '../db/connection.js';
+import { isPostgres, queryAll, queryOne, runQuery, transaction } from '../db/connection.js';
 import {
   authenticate,
   authorizeStaffOrRoles,
